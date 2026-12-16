@@ -193,6 +193,21 @@ Hooks.once("init", () => {
     },
     onChange: () => journal?.refresh(),
   });
+  // How long texts look for this user. The journal applies them on its next refresh.
+  const word = (key) => translate(game.i18n.lang || "en", key);
+  for (const [key, initial, choices] of [
+    ["readingFont", "serif", { serif: "fontSerif", sans: "fontSans" }],
+    ["textSize", "normal", { normal: "sizeNormal", large: "sizeLarge", xlarge: "sizeXlarge" }],
+  ])
+    game.settings.register(ID, key, {
+      name: "Domus Nobilium: " + word(key),
+      scope: "user",
+      config: true,
+      type: String,
+      default: initial,
+      choices: Object.fromEntries(Object.entries(choices).map(([value, k]) => [value, word(k)])),
+      onChange: () => journal?.refresh(),
+    });
   game.keybindings.register(ID, "toggle", {
     name: pt ? "Abrir ou fechar Domus Nobilium" : "Toggle Domus Nobilium",
     editable: [{ key: "KeyJ" }],
@@ -222,6 +237,8 @@ Hooks.once("ready", () => {
     language,
     locale: () => (language() === "auto" ? game.i18n.lang || "en" : language()),
     setLanguage: (value) => game.settings.set(ID, "language", value),
+    preference: (key) => game.settings.get(ID, key),
+    setPreference: (key, value) => game.settings.set(ID, key, value),
     localKey: ID + "." + game.world.id + "." + game.user.id,
     t: (key) => translate(api.locale(), key),
   };

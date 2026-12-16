@@ -27,10 +27,28 @@
   --cold: #a8cbe0;
   --cold-bg: #16212a;
   --cold-rule: #36505f;
-  --display: dn-cinzel, Georgia, serif;
-  --serif: dn-eb-garamond, Georgia, "Times New Roman", serif;
+  --serif: dn-literata, Georgia, "Times New Roman", serif;
   --base: dn-source-sans-3, system-ui, sans-serif;
+  /* Long reading text. The reader's font and size preferences set these through the host's attributes. */
+  --read: var(--serif);
+  --read-size: 18px;
+  --read-leading: 1.7;
+  --read-ink: #e4dbce;
+  /* About 70 characters a line, in reading-size units. */
+  --measure: 36;
+  --column: min(100%, calc(var(--read-size) * var(--measure)));
   --r: 4px;
+}
+:host([data-reading-font="sans"]) {
+  --read: var(--base);
+  --read-leading: 1.65;
+  --measure: 34;
+}
+:host([data-text-size="large"]) {
+  --read-size: 20px;
+}
+:host([data-text-size="xlarge"]) {
+  --read-size: 22px;
 }
 *,
 *::before,
@@ -339,8 +357,7 @@ label.check {
   padding: 4px 10px 16px;
   margin-bottom: 6px;
   border-bottom: 1px solid var(--rule-soft);
-  font: 600 16px/1.1 var(--display);
-  letter-spacing: 0.08em;
+  font: 600 17px/1.1 var(--serif);
   color: var(--gold-hi);
   white-space: nowrap;
 }
@@ -477,8 +494,7 @@ main {
   margin-top: 6px;
 }
 h1 {
-  font: 600 clamp(26px, 2.3vw, 34px) / 1.15 var(--display);
-  letter-spacing: 0.02em;
+  font: 600 clamp(26px, 2.3vw, 34px) / 1.2 var(--serif);
   color: var(--text);
 }
 .count {
@@ -1015,7 +1031,7 @@ button.face:focus-visible {
   filter: grayscale(0.9) brightness(0.65);
 }
 .medal h2 {
-  font: 600 18px/1.25 var(--base);
+  font: 600 18px/1.3 var(--serif);
 }
 .medal .copy p {
   margin-top: 3px;
@@ -1090,8 +1106,8 @@ button.face:focus-visible {
   background: linear-gradient(165deg, #2b2429, #17141a);
 }
 .frame .monogram {
-  font: 600 36px/1 var(--display);
-  letter-spacing: 0.05em;
+  font: 600 36px/1 var(--serif);
+  letter-spacing: 0.02em;
   color: #6e5f55;
 }
 .frame img.art {
@@ -1130,7 +1146,7 @@ button.face:focus-visible {
   border-top: 1px solid var(--rule-soft);
 }
 .figure h2 {
-  font: 600 16px/1.25 var(--base);
+  font: 600 16px/1.3 var(--serif);
   color: var(--text);
 }
 .figure .sub {
@@ -1287,7 +1303,7 @@ button.face:focus-visible {
 }
 .ledger h2,
 .doc h2 {
-  font: 600 22px/1.25 var(--serif);
+  font: 600 21px/1.3 var(--serif);
   color: var(--text);
 }
 .ledger p,
@@ -1450,7 +1466,7 @@ button.face:focus-visible {
   color: var(--gold-lo);
 }
 .empty h2 {
-  font: 600 22px/1.3 var(--display);
+  font: 600 22px/1.3 var(--serif);
   color: var(--text);
 }
 .empty p {
@@ -1511,8 +1527,7 @@ button.face:focus-visible {
 .sheet-head h2 {
   flex: 1;
   min-width: 0;
-  font: 600 20px/1.25 var(--display);
-  letter-spacing: 0.02em;
+  font: 600 21px/1.3 var(--serif);
   color: var(--text);
 }
 .sheet-head .row {
@@ -1556,28 +1571,28 @@ button.face:focus-visible {
   min-width: 0;
 }
 .reading-sheet .reading {
-  width: min(100%, 70ch);
+  width: var(--column);
   margin: 0 auto;
 }
 .reading-sheet .meta-row,
 .reading-sheet .verdict-row,
 .reading-sheet .discussion {
-  width: min(100%, 70ch);
+  width: var(--column);
   margin: 0 auto;
 }
 .prose {
-  font: 400 19px/1.62 var(--serif);
-  color: #e8dfd2;
+  font: 400 var(--read-size) / var(--read-leading) var(--read);
+  color: var(--read-ink);
 }
 .prose p {
-  margin: 0 0 0.65em;
+  margin: 0 0 1em;
 }
 .prose h3 {
-  margin: 1.5em 0 0.55em;
-  font: 600 13px/1.3 var(--base);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--gold);
+  margin: 1.4em 0 0.45em;
+  font: 600 1.2em/1.3 var(--serif);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--gold-hi);
 }
 .prose > h3:first-child {
   margin-top: 0;
@@ -1614,7 +1629,7 @@ button.face:focus-visible {
 }
 .prose figcaption {
   margin-top: 6px;
-  font: italic 16px/1.4 var(--serif);
+  font: italic 0.85em/1.45 var(--read);
   color: var(--muted);
 }
 .zoom {
@@ -1710,7 +1725,7 @@ dd {
   background: var(--vellum);
 }
 .reading-sheet .judge {
-  width: min(100%, 70ch);
+  width: var(--column);
   margin: 0 auto;
 }
 .judge .control {
@@ -1833,7 +1848,7 @@ dd {
   height: 100px;
 }
 .trophy-head .lede {
-  font: 400 20px/1.45 var(--serif);
+  font: 400 calc(var(--read-size) + 2px) / 1.5 var(--read);
   color: var(--text);
 }
 .awards {
@@ -1934,7 +1949,7 @@ dd {
   gap: 8px;
 }
 .rich textarea {
-  font: 400 18px/1.55 var(--serif);
+  font: 400 var(--read-size) / 1.6 var(--read);
 }
 .rich > small {
   color: var(--faint);
@@ -2194,7 +2209,7 @@ summary {
   color: var(--gold);
 }
 .alerts b {
-  font: 600 20px/1.25 var(--serif);
+  font: 600 19px/1.3 var(--serif);
 }
 @keyframes arrive {
   from {
@@ -2430,7 +2445,10 @@ dialog[aria-busy="true"] button {
   }
   .ledger h2,
   .doc h2 {
-    font-size: 20px;
+    font-size: 19px;
+  }
+  .sheet-head h2 {
+    font-size: 18px;
   }
   .trophy-head {
     flex-direction: column;

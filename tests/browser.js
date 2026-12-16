@@ -1181,6 +1181,96 @@ async function offline() {
   step("offline: notice, draft kept, retry after reconnect");
 }
 
+// Reading font and text size are per user and only change the long reading text.
+async function readingPrefs() {
+  const { trusted, gm } = pages;
+  await trusted.bringToFront();
+  await go(trusted, "theory");
+  const host = (p) =>
+    p.evaluate((id) => ({ ...document.getElementById(id).dataset }), ID);
+  const looks = (p, sel) =>
+    p
+      .locator(sel)
+      .first()
+      .evaluate((el) => {
+        const css = getComputedStyle(el);
+        return [css.fontFamily.split(",")[0], css.fontSize];
+      });
+  assert.deepEqual(await host(trusted), {
+    readingFont: "serif",
+    textSize: "normal",
+  });
+  await open(trusted, "The bell tolls twice");
+  assert.deepEqual(await looks(trusted, "#panel .prose"), [
+    "dn-literata",
+    "18px",
+  ]);
+  assert.equal(
+    (await looks(trusted, "#panel .sheet-head h2"))[0],
+    "dn-literata",
+  );
+  await closePanel(trusted);
+
+  await openPanel(trusted, act(trusted, "settings"));
+  const font = menuOf(trusted, "#readingFont"),
+    size = menuOf(trusted, "#textSize");
+  await expectText(font.locator(".menu-value"), "Serif (Literata)");
+  await expectText(size.locator(".menu-value"), "Normal");
+  await font.locator(".menu-button").click();
+  assert.deepEqual(await texts(font.locator("[role=option]")), [
+    "Serif (Literata)",
+    "Sans-serif (Source Sans 3)",
+  ]);
+  await font.locator(".menu-button").click();
+  await choose(font, "sans");
+  await chooseByKeys(trusted, size, ["End"]);
+  await eventually(async () =>
+    assert.deepEqual(await host(trusted), {
+      readingFont: "sans",
+      textSize: "xlarge",
+    }),
+  );
+  await closePanel(trusted);
+  await open(trusted, "The bell tolls twice");
+  assert.deepEqual(await looks(trusted, "#panel .prose"), [
+    "dn-source-sans-3",
+    "22px",
+  ]);
+  // Titles and the interface keep their faces.
+  assert.equal(
+    (await looks(trusted, "#panel .sheet-head h2"))[0],
+    "dn-literata",
+  );
+  assert.deepEqual(await looks(trusted, "#panel .byline"), [
+    "dn-source-sans-3",
+    "14px",
+  ]);
+  await closePanel(trusted);
+  // Kept on reopening, and nobody else's journal changes.
+  await openPanel(trusted, act(trusted, "settings"));
+  await expectText(
+    trusted.locator("#panel .menu:has(#textSize) .menu-value"),
+    "Extra large",
+  );
+  await choose(menuOf(trusted, "#textSize"), "large");
+  await expectAttr(trusted.locator("#" + ID), "data-text-size", "large");
+  await closePanel(trusted);
+  assert.deepEqual(await host(gm), {
+    readingFont: "serif",
+    textSize: "normal",
+  });
+  // Back to the defaults for the rest of the run.
+  await openPanel(trusted, act(trusted, "settings"));
+  await choose(menuOf(trusted, "#readingFont"), "serif");
+  await choose(menuOf(trusted, "#textSize"), "normal");
+  await closePanel(trusted);
+  assert.deepEqual(await host(trusted), {
+    readingFont: "serif",
+    textSize: "normal",
+  });
+  step("reading: font and text size per user");
+}
+
 async function layout() {
   const { gm, player } = pages;
   await gm.bringToFront();
@@ -1274,6 +1364,7 @@ try {
   await lore();
   await images();
   await offline();
+  await readingPrefs();
   await layout();
   assert.deepEqual(errors, []);
   console.log(
