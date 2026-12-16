@@ -18,6 +18,15 @@
   --wax-bg: #351c1d;
   --sage: #9cc9a7;
   --sage-bg: #1b2e24;
+  --hot: #ff9a66;
+  --hot-bg: #34180f;
+  --hot-rule: #7a3a22;
+  --warm: #f0bd6a;
+  --warm-bg: #2d2214;
+  --warm-rule: #6b5026;
+  --cold: #a8cbe0;
+  --cold-bg: #16212a;
+  --cold-rule: #36505f;
   --display: dn-cinzel, Georgia, serif;
   --serif: dn-eb-garamond, Georgia, "Times New Roman", serif;
   --base: dn-source-sans-3, system-ui, sans-serif;
@@ -221,11 +230,40 @@ textarea::placeholder {
   color: #8f837b;
 }
 input[type="checkbox"] {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex: none;
   min-height: 0;
   width: 18px;
   height: 18px;
   padding: 0;
-  accent-color: var(--gold);
+  border: 1px solid #5a4d4f;
+  border-radius: 3px;
+  background: var(--ink);
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    border-color 0.12s;
+}
+input[type="checkbox"]::before {
+  content: "";
+  width: 11px;
+  height: 11px;
+  background: #23160b;
+  clip-path: polygon(12% 50%, 0 64%, 40% 100%, 100% 22%, 86% 9%, 39% 72%);
+  transform: scale(0);
+  transition: transform 0.12s;
+}
+input[type="checkbox"]:hover {
+  border-color: var(--gold-lo);
+}
+input[type="checkbox"]:checked {
+  background: var(--gold);
+  border-color: var(--gold);
+}
+input[type="checkbox"]:checked::before {
+  transform: scale(1);
 }
 textarea {
   width: 100%;
@@ -242,7 +280,8 @@ textarea {
 }
 .field input,
 .field select,
-.field textarea {
+.field textarea,
+.field .menu-button {
   font: 400 16px/1.4 var(--base);
 }
 .field.inline {
@@ -310,8 +349,7 @@ label.check {
   height: 24px;
   color: var(--gold);
 }
-.rail nav,
-.folders {
+.rail nav {
   display: grid;
   gap: 2px;
 }
@@ -356,14 +394,32 @@ label.check {
 .kind.selected small {
   color: var(--gold);
 }
-.folders {
-  margin-top: 8px;
-  padding-top: 4px;
-  border-top: 1px solid var(--rule-soft);
+.kind.parent {
+  background: var(--raised);
+  color: var(--text);
+}
+.kind.parent > svg {
+  color: var(--gold);
+}
+/* The selected kind's folders hang beneath it as a branch. */
+.tree {
+  display: grid;
+  gap: 1px;
+  margin: 2px 0 8px 19px;
+  padding-left: 8px;
+  border-left: 1px solid var(--rule);
+}
+.tree.strip {
+  display: none;
 }
 .folder {
   font-weight: 400;
   min-height: 32px;
+}
+.tree .folder {
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: 14.5px;
 }
 .folder svg {
   width: 16px;
@@ -371,8 +427,9 @@ label.check {
   color: var(--faint);
 }
 .folder.selected {
-  background: var(--raised);
-  color: var(--text);
+  background: var(--raised-2);
+  color: var(--gold-hi);
+  box-shadow: inset 2px 0 var(--gold);
 }
 .folder.selected svg {
   color: var(--gold);
@@ -499,9 +556,6 @@ h1 {
 .search:focus-within kbd {
   display: none;
 }
-.select select {
-  max-width: 220px;
-}
 .spacer {
   flex: 1;
 }
@@ -526,6 +580,204 @@ h1 {
 .switch .selected:hover {
   background: var(--raised-2);
   color: var(--gold-hi);
+}
+
+/* Menus: styled stand-ins for <select>. The list is fixed to the viewport. */
+.menu {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.field > .menu,
+.menu.wide {
+  display: flex;
+  width: 100%;
+}
+.menu-button {
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px 7px 12px;
+  background: var(--ink);
+  font-weight: 500;
+  color: var(--text);
+}
+.menu-button:hover {
+  background: var(--ink);
+  border-color: #5a4d4f;
+}
+.menu-button > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--faint);
+}
+.menu-button > svg:last-child {
+  margin-left: auto;
+  transition: transform 0.15s;
+}
+.menu.open .menu-button {
+  border-color: var(--gold-lo);
+  box-shadow: 0 0 0 3px rgba(214, 171, 95, 0.12);
+}
+.menu.open .menu-button > svg:last-child {
+  transform: rotate(180deg);
+  color: var(--gold);
+}
+.menu-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.menu-value > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu-list {
+  position: fixed;
+  z-index: 2000;
+  font: 500 15px/1.3 var(--base);
+  letter-spacing: normal;
+  text-transform: none;
+  display: grid;
+  align-content: start;
+  gap: 1px;
+  min-width: 180px;
+  max-width: min(340px, calc(100vw - 16px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border: 1px solid #4a3f44;
+  border-radius: 8px;
+  background: #1c181d;
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.6),
+    0 2px 6px rgba(0, 0, 0, 0.4);
+  scrollbar-width: thin;
+  scrollbar-color: #4a3f3c transparent;
+  animation: menu-in 0.12s ease-out;
+}
+.menu-list[hidden] {
+  display: none;
+}
+.menu-list.up {
+  animation-name: menu-up;
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@keyframes menu-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.menu-list [role="group"] {
+  display: grid;
+  gap: 1px;
+}
+.menu-list > * + [role="group"] {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--rule-soft);
+}
+.menu-group {
+  padding: 6px 10px 4px;
+  font: 600 11px/1.2 var(--base);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.menu-list [role="option"] {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 16px;
+  justify-content: stretch;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  text-align: left;
+  font-weight: 500;
+  color: var(--text);
+}
+.menu-list [role="option"]:hover,
+.menu-list [role="option"]:focus-visible {
+  background: var(--raised-2);
+  outline: none;
+}
+.menu-list [role="option"]:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--gold-lo);
+}
+.menu-list [role="option"] > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--gold);
+  visibility: hidden;
+}
+.menu-list [aria-selected="true"] {
+  color: var(--gold-hi);
+}
+.menu-list [aria-selected="true"] > svg {
+  visibility: visible;
+}
+.opt {
+  min-width: 0;
+}
+.opt small {
+  display: block;
+  font: 400 12.5px/1.3 var(--base);
+  color: var(--faint);
+}
+.mark {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--muted);
+}
+.mark svg {
+  width: 16px;
+  height: 16px;
+}
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.mark.allied,
+.mark.confirmed {
+  color: var(--sage);
+}
+.mark.enemy,
+.mark.disproved {
+  color: var(--wax);
+}
+.mark.open {
+  color: var(--gold);
+}
+.mark.hot {
+  color: var(--hot);
+}
+.mark.warm {
+  color: var(--warm);
+}
+.mark.cold {
+  color: var(--cold);
+}
+.mark.skip {
+  color: var(--faint);
 }
 
 /* Achievements: roster, medals and portraits */
@@ -1118,6 +1370,66 @@ button.face:focus-visible {
   color: var(--gold-hi);
   border-color: var(--gold-lo);
 }
+.tag.hot {
+  color: var(--hot);
+  border-color: var(--hot-rule);
+  background: var(--hot-bg);
+}
+.tag.warm {
+  color: var(--warm);
+  border-color: var(--warm-rule);
+  background: var(--warm-bg);
+}
+.tag.cold {
+  color: var(--cold);
+  border-color: var(--cold-rule);
+  background: var(--cold-bg);
+}
+.line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.heat-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 10px 14px;
+  border-left: 3px solid;
+  border-radius: 0 var(--r) var(--r) 0;
+  font: 400 16px/1.4 var(--base);
+}
+.heat-note svg {
+  width: 19px;
+  height: 19px;
+}
+.heat-note b {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.heat-note span {
+  color: var(--text);
+}
+.heat-note span::before {
+  content: "\2014\00a0";
+  color: var(--faint);
+}
+.heat-note.hot {
+  color: var(--hot);
+  border-color: var(--hot);
+  background: var(--hot-bg);
+}
+.heat-note.warm {
+  color: var(--warm);
+  border-color: var(--warm);
+  background: var(--warm-bg);
+}
+.heat-note.cold {
+  color: var(--cold);
+  border-color: var(--cold);
+  background: var(--cold-bg);
+}
 
 /* Empty and no-results states */
 .empty {
@@ -1355,6 +1667,17 @@ button.face:focus-visible {
 .frame.portrait .monogram {
   font-size: 54px;
 }
+/* The entry page shows a picture in the same shape as its card, so one crop fits both. */
+.frame.portrait.faction,
+.frame.portrait.pantheon {
+  aspect-ratio: 1;
+}
+.frame.portrait.place {
+  aspect-ratio: 16/10;
+}
+.dossier.place {
+  grid-template-columns: 360px minmax(0, 1fr);
+}
 .facts {
   display: grid;
   gap: 10px;
@@ -1376,6 +1699,87 @@ dd {
 }
 .verdict-row {
   gap: 14px;
+}
+/* The GM's verdict and hot-or-cold hint on a theory. */
+.judge {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--rule-soft);
+  border-radius: 6px;
+  background: var(--vellum);
+}
+.reading-sheet .judge {
+  width: min(100%, 70ch);
+  margin: 0 auto;
+}
+.judge .control {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.judge .control > span {
+  font: 600 13.5px/1.3 var(--base);
+  color: var(--muted);
+}
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  width: fit-content;
+  padding: 2px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  background: var(--ink);
+}
+.segmented button {
+  min-height: 32px;
+  padding: 4px 12px;
+  gap: 6px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-weight: 500;
+}
+.segmented button svg {
+  width: 15px;
+  height: 15px;
+}
+.segmented button:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+.segmented .selected,
+.segmented .selected:hover {
+  background: var(--raised-2);
+  color: var(--gold-hi);
+  box-shadow: inset 0 0 0 1px var(--gold-lo);
+}
+.segmented .selected.confirmed {
+  color: var(--sage);
+  background: var(--sage-bg);
+  box-shadow: inset 0 0 0 1px #35513f;
+}
+.segmented .selected.disproved {
+  color: var(--wax);
+  background: var(--wax-bg);
+  box-shadow: inset 0 0 0 1px #5d2f2b;
+}
+.segmented .selected.hot {
+  color: var(--hot);
+  background: var(--hot-bg);
+  box-shadow: inset 0 0 0 1px var(--hot-rule);
+}
+.segmented .selected.warm {
+  color: var(--warm);
+  background: var(--warm-bg);
+  box-shadow: inset 0 0 0 1px var(--warm-rule);
+}
+.segmented .selected.cold {
+  color: var(--cold);
+  background: var(--cold-bg);
+  box-shadow: inset 0 0 0 1px var(--cold-rule);
 }
 .discussion {
   display: grid;
@@ -1823,6 +2227,9 @@ dialog[aria-busy="true"] button {
     grid-template-columns: 220px minmax(0, 1fr);
     gap: 22px;
   }
+  .dossier.place {
+    grid-template-columns: 300px minmax(0, 1fr);
+  }
 }
 @media (max-width: 820px) {
   .shell {
@@ -1841,16 +2248,30 @@ dialog[aria-busy="true"] button {
   .rail .group {
     display: none;
   }
-  .rail nav,
-  .folders {
+  .rail nav {
     display: flex;
     gap: 4px;
     overflow-x: auto;
     scrollbar-width: none;
   }
-  .folders {
+  .rail nav .tree {
+    display: none;
+  }
+  .tree.strip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     margin: 0;
     padding: 6px 0 0;
+    border: 0;
+    border-top: 1px solid var(--rule-soft);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .rail .tree.strip .group {
+    display: block;
+    flex: none;
+    margin: 0 4px 0 2px;
   }
   .kind,
   .folder {
@@ -1876,6 +2297,11 @@ dialog[aria-busy="true"] button {
   }
   .folder.selected {
     border-color: var(--gold-lo);
+    box-shadow: none;
+  }
+  .judge .control {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
   }
   main {
     padding: 18px 16px 48px;
@@ -1912,7 +2338,8 @@ dialog[aria-busy="true"] button {
     width: 84px;
     height: 64px;
   }
-  .dossier {
+  .dossier,
+  .dossier.place {
     grid-template-columns: minmax(0, 1fr);
   }
   .dossier aside {

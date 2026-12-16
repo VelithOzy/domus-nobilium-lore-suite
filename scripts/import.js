@@ -15,7 +15,7 @@ export function guess(name) {
   const n = fold(name);
   if (/quem e quem|indice|index|who'?s who/.test(n)) return "skip";
   if (/\b(npcs?|pnjs?|personage\w*|characters?|pessoas|people)\b/.test(n)) return "npc";
-  if (/organiza|faccao|faccoes|faction|guild|ordens?\b/.test(n)) return "faction";
+  if (/organiza|faccao|faccoes|faction|guild|ordem|ordens?\b/.test(n)) return "faction";
   if (/pante|deuses|\bdeus\b|\bgods?\b|divin|religi/.test(n)) return "pantheon";
   if (/locat|locais|lugares|cidades?|regio|regiao|\bmaps?\b|mapas?|places?/.test(n))
     return "place";
@@ -64,12 +64,9 @@ export async function readFiles(items) {
     journals.push(journal(data, path.split("/").slice(0, -1)));
   }
   // Drop the folders every file shares so rows show only what tells them apart.
-  const shared = journals.length
-    ? journals.reduce(
-        (prefix, j) => prefix.filter((part, i) => j.path[i] === part),
-        journals[0].path,
-      ).length
-    : 0;
+  let shared = 0;
+  const first = journals[0]?.path ?? [];
+  while (shared < first.length && journals.every((j) => j.path[shared] === first[shared])) shared++;
   for (const j of journals) j.path = j.path.slice(Math.min(shared, j.path.length));
   return { journals, problems };
 }
@@ -351,7 +348,7 @@ const fit = (value, max, notes) => {
 const DEAD = /\s*\((?:💀|☠️?|morto|morta|dead|falecid[oa])\)\s*|\s*💀\s*/giu;
 
 // Builds the import request. Each row is { journal, kind, folder }.
-export function build(rows, sources, { hidden = false } = {}) {
+export function build(rows, sources, { hidden = false, markers = "Points of interest" } = {}) {
   const notes = { truncated: 0, dropped: [], skipped: 0, hidden: 0, already: 0 };
   const folders = new Map(),
     data = [];
@@ -370,7 +367,7 @@ export function build(rows, sources, { hidden = false } = {}) {
         notes.already++;
         continue;
       }
-      const item = convert(page, kind, notes);
+      const item = convert(page, kind, notes, markers);
       if (!item) {
         notes.skipped++;
         continue;
@@ -387,6 +384,7 @@ export function build(rows, sources, { hidden = false } = {}) {
     );
     if (twin) {
       if (!twin.image) twin.image = map.image;
+      if (map.source) twin.also = [...(twin.also ?? []), map.source];
       if (map.notes) twin.notes = fit([twin.notes, map.notes].filter(Boolean).join("\n\n"), limits.notes, notes);
       data.splice(data.indexOf(map), 1);
     }
@@ -395,7 +393,7 @@ export function build(rows, sources, { hidden = false } = {}) {
   return { folders: [...folders.values()], data, notes };
 }
 
-function convert(page, kind, notes) {
+function convert(page, kind, notes, heading = "Points of interest") {
   let title = squash(page.name);
   const dead = DEAD.test(title);
   DEAD.lastIndex = 0;
@@ -414,7 +412,7 @@ function convert(page, kind, notes) {
     const markers = Object.values(page.flags?.["simple-quest"]?.markers ?? {})
       .filter((m) => m && !m.hidden && squash(m.title))
       .map((m) => `• **${squash(m.title)}**${squash(m.description) ? " — " + squash(m.description) : ""}`);
-    const lines = [caption, markers.length ? "## Pontos de interesse\n" + markers.join("\n") : ""];
+    const lines = [caption, markers.length ? "## " + heading + "\n" + markers.join("\n") : ""];
     return {
       kind,
       title,

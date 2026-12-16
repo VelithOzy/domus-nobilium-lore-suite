@@ -11,6 +11,7 @@ import {
   states,
   heats,
   validImage,
+  remoteImage,
 } from "./model.js";
 import { templates } from "./text.js";
 import {
@@ -44,6 +45,7 @@ import {
   survey,
   targets,
 } from "./import.js";
+import { cropButton, openCropper } from "./cropper.js";
 
 const norm = (v) =>
   String(v ?? "")
@@ -100,7 +102,7 @@ export class Journal {
       document.fonts.add(font);
       font.load().catch(console.warn);
     }
-    this.root.innerHTML = `<link rel="stylesheet" href="${esc(assets)}styles/journal.css"><dialog aria-label="Domus Nobilium"><div id="page"></div><div id="panel" hidden></div><div id="picker" hidden></div><div id="viewer" hidden></div><div id="pending" role="status"></div><div class="alerts" role="status"></div></dialog><div class="alerts" role="status"></div>`;
+    this.root.innerHTML = `<link rel="stylesheet" href="${esc(assets)}styles/journal.css"><link rel="stylesheet" href="${esc(assets)}styles/cropper.css"><dialog aria-label="Domus Nobilium"><div id="page"></div><div id="panel" hidden></div><div id="picker" hidden></div><div id="cropper" hidden></div><div id="viewer" hidden></div><div id="pending" role="status"></div><div class="alerts" role="status"></div></dialog><div class="alerts" role="status"></div>`;
     this.$ = (sel) => this.root.querySelector(sel);
     this.win = this.$("dialog");
     this.win.addEventListener("cancel", (event) => {
@@ -153,10 +155,15 @@ export class Journal {
         this.run(() =>
           this.save({ op: "move", ids: [this.active], folder: value }),
         );
-      if (id === "file" && files[0])
-        this.run(async () => {
-          this.choose(await api.upload(files[0]));
-        });
+      if (id === "file" && files[0]) {
+        const file = files[0];
+        // Cleared so the same file can be picked again after cancelling the crop.
+        event.target.value = "";
+        // An entry picture is framed first. Pictures in the text upload as they are.
+        this.run(async () =>
+          this.insert ? this.choose(await api.upload(file)) : openCropper(this, file),
+        );
+      }
       if (["importDir", "importFiles"].includes(id) && files.length)
         this.run(() =>
           this.loadFiles(
@@ -201,7 +208,11 @@ export class Journal {
         return;
       }
       if (event.key === "Tab" && this.mode) {
-        const scope = !this.$("#picker").hidden ? "#picker" : "#panel";
+        const scope = !this.$("#cropper").hidden
+          ? "#cropper"
+          : !this.$("#picker").hidden
+            ? "#picker"
+            : "#panel";
         const buttons = [
           ...this.$(scope).querySelectorAll("button,input,select,textarea"),
         ].filter((b) => !b.disabled && b.offsetWidth);
@@ -298,7 +309,7 @@ export class Journal {
     const below = innerHeight - r.bottom - 12,
       above = r.top - 12;
     const up = list.scrollHeight > below && above > below;
-    list.style.maxHeight = Math.min(360, Math.max(140, up ? above : below)) + "px";
+    list.style.maxHeight = Math.min(440, Math.max(140, up ? above : below)) + "px";
     const h = list.offsetHeight,
       w = list.offsetWidth;
     list.style.top = (up ? Math.max(8, r.top - 6 - h) : r.bottom + 6) + "px";
@@ -404,7 +415,7 @@ export class Journal {
   resolve = (ref) => {
     const all = this.api.entries();
     const e =
-      all.find((x) => x.id === ref || x.source === ref) ??
+      all.find((x) => x.id === ref || x.source === ref || x.also?.includes(ref)) ??
       all.find((x) => x.source?.startsWith(ref + ".JournalEntryPage."));
     return e ? { act: "detail", id: e.id } : null;
   };
@@ -421,6 +432,7 @@ export class Journal {
   back() {
     if (this.busy) return;
     if (!this.$("#viewer").hidden) return this.hideViewer();
+    if (this.cropper) return this.cropper.close();
     if (!this.$("#picker").hidden) return this.hidePicker();
     if (!this.mode) return this.win.close();
     if (this.dirty && !window.confirm(this.t("discard"))) return;
@@ -475,7 +487,9 @@ export class Journal {
   async run(fn) {
     if (this.busy) return;
     this.busy = true;
-    this.$("#picker [role=alert],#panel [role=alert]")?.remove();
+    this.root
+      .querySelectorAll("#cropper [role=alert],#picker [role=alert],#panel [role=alert]")
+      .forEach((alert) => alert.remove());
     const timer = setTimeout(() => {
       this.win.setAttribute("aria-busy", "true");
       if (!this.$("#pending").textContent)
@@ -488,7 +502,8 @@ export class Journal {
     } catch (err) {
       console.warn(ID, err);
       const message = this.t(err.message) || this.t("failed");
-      const sheet = this.$("#picker .sheet") || this.$("#panel .sheet");
+      const sheet =
+        this.$("#cropper .sheet") || this.$("#picker .sheet") || this.$("#panel .sheet");
       if (sheet) {
         const alert =
           sheet.querySelector('[role="alert"]') || document.createElement("p");
@@ -898,6 +913,7 @@ export class Journal {
       e,
       "wide",
     );
+    cropButton(this);
   }
   folderForm(folder) {
     const { t } = this;
@@ -949,9 +965,9 @@ export class Journal {
         .filter((f) => f !== "notes" && e[f])
         .map((f) => `<div><dt>${esc(t(f))}</dt><dd>${esc(e[f])}</dd></div>`)
         .join("");
-      html = `<div class="dossier">
+      html = `<div class="dossier ${e.kind}">
     <aside>
-     ${e.image ? `<button type="button" class="zoom" data-act="zoom" data-id="${esc(e.image)}" aria-label="${esc(t("enlarge"))}">${frame(e.image, e.title, api.route, "portrait")}</button>` : frame("", e.title, api.route, "portrait")}
+     ${e.image ? `<button type="button" class="zoom" data-act="zoom" data-id="${esc(e.image)}" aria-label="${esc(t("enlarge"))}">${frame(e.image, e.title, api.route, "portrait " + e.kind)}</button>` : frame("", e.title, api.route, "portrait " + e.kind)}
      ${e.kind === "npc" ? `<div class="row">${tags(e, t)}</div>` : ""}
      ${facts ? `<dl class="facts">${facts}</dl>` : ""}
      ${move}
@@ -1025,7 +1041,7 @@ export class Journal {
     <input type="file" id="file" hidden accept="image/png,image/jpeg,image/gif,image/webp,image/avif"></div>
     ${upload && browse ? "" : `<small>${upload ? "" : esc(t("uploadAccess"))} ${browse ? "" : esc(t("browseAccess"))}</small>`}
     ${insert ? `<label class="field">${esc(t("caption"))}<input id="caption" maxlength="160"></label>` : ""}
-    <form class="row path"><label class="field">${esc(t("local"))}<input name="path" placeholder="icons/…" maxlength="512" required></label><button type="submit">${esc(t("use"))}</button></form>
+    <form class="row path"><label class="field">${esc(t(api.user.role >= 2 ? "localOrWeb" : "local"))}<input name="path" placeholder="${api.user.role >= 2 ? "icons/… · https://…" : "icons/…"}" maxlength="512" required autocomplete="off"></label><button type="submit">${esc(t("use"))}</button></form>
     <p class="group">${esc(t("relics"))}</p>
     <div class="swatches">${swatches(api.route, t)}</div>
     <div id="browser"></div></div></section>`;
@@ -1040,8 +1056,8 @@ export class Journal {
       throw Error("noBrowse");
     }
     const parent = folder.split("/").slice(0, -1).join("/");
-    this.$("#browser").innerHTML = `<p class="group">${esc(folder)}</p><div class="row tools">
-   ${parent ? btn("browse", t("back"), "arrow-left", "", parent) : ""}
+    this.$("#browser").innerHTML = `<p class="group">${esc(folder || "/")}</p><div class="row tools">
+   ${folder ? btn("browse", t("back"), "arrow-left", "", parent) : ""}
    ${data.dirs.map((path) => btn("browse", decodeURIComponent(path.split("/").pop()), "folder", "", "" + path)).join("")}</div>
    <div class="files">${data.files.map((path) => `<button class="swatch" type="button" data-act="relic" data-id="${esc(path)}" title="${esc(path)}">${picture(path, api.route)}</button>`).join("")}</div>`;
     this.$("#browser").scrollIntoView({ block: "nearest" });
@@ -1064,7 +1080,10 @@ export class Journal {
     this.$("#panel .zoom")?.focus({ preventScroll: true });
   }
   choose(path) {
-    if (path !== "" && !validImage(path)) throw Error("invalid");
+    // GMs and trusted players may also use a web image; the GM's check enforces the same rule.
+    const web = remoteImage(path);
+    if (path !== "" && !validImage(path) && !(web && this.api.user.role >= 2))
+      throw Error(web ? "remote" : "invalid");
     const caption = this.$("#caption")?.value.replaceAll("]", "");
     if (!this.$("#picker").hidden) this.hidePicker();
     if (this.insert) {
@@ -1082,11 +1101,16 @@ export class Journal {
         this.editKind === "achievement"
           ? picture(path, this.api.route)
           : frame(path, this.$("[name=title]").value, this.api.route);
+      cropButton(this);
     }
     this.dirty = true;
   }
 
   // Import: Foundry journal exports or this world's journals, mapped to kinds and folders.
+  // Foundry pages already brought in, including map pages merged into a place.
+  imported() {
+    return new Set(this.api.entries().flatMap((e) => [e.source, ...(e.also ?? [])]).filter(Boolean));
+  }
   importer() {
     this.imp = { rows: [], problems: [], hidden: false, origin: "", result: null };
     this.showImport();
@@ -1094,7 +1118,7 @@ export class Journal {
   showImport() {
     const { t } = this,
       imp = this.imp;
-    const sources = new Set(this.api.entries().map((e) => e.source).filter(Boolean));
+    const sources = this.imported();
     let html;
     if (imp.result) {
       const r = imp.result;
@@ -1168,7 +1192,7 @@ export class Journal {
   }
   planSummary() {
     const { t } = this;
-    const sources = new Set(this.api.entries().map((e) => e.source).filter(Boolean));
+    const sources = this.imported();
     const counts = {};
     for (const r of this.imp.rows)
       if (r.kind !== "skip")
@@ -1216,13 +1240,13 @@ export class Journal {
   async runImport() {
     const { t, api } = this;
     this.readPlan();
-    const sources = new Set(api.entries().map((e) => e.source).filter(Boolean));
+    const sources = this.imported();
     const request = build(
       this.imp.rows
         .filter((r) => r.kind !== "skip")
         .map((r) => ({ journal: r.journal, kind: r.kind, folder: r.folder.trim() })),
       sources,
-      { hidden: this.imp.hidden },
+      { hidden: this.imp.hidden, markers: t("pointsOfInterest") },
     );
     if (!request.data.length) throw Error("nothingToImport");
     const parts = chunks(request);

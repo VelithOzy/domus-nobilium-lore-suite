@@ -195,6 +195,7 @@ export function change(state, action, user, users, uuid, now = Date.now()) {
       requireThat(
         Array.isArray(action.data) &&
           action.data.length <= 500 &&
+          action.data.every((x) => x && typeof x === "object") &&
           Array.isArray(action.folders) &&
           action.folders.length <= 200,
       );
@@ -209,15 +210,20 @@ export function change(state, action, user, users, uuid, now = Date.now()) {
         }
         keys.set(f.key, folder.id);
       }
-      const sources = new Set(entries.map((x) => x.source).filter(Boolean));
+      const sources = new Set(entries.flatMap((x) => [x.source, ...(x.also ?? [])]).filter(Boolean));
       for (const input of action.data.slice().reverse()) {
         const source = clean(input?.source ?? "", 200);
+        // Pages merged into this one (a map folded into its place) count as imported too.
+        const also = input.also ?? [];
+        requireThat(Array.isArray(also) && also.length <= 50);
+        const merged = also.map((x) => clean(x, 200)).filter(Boolean);
         if (source && sources.has(source)) continue;
         sources.add(source);
+        for (const x of merged) sources.add(x);
         create(
           input.kind,
           { ...input, folder: keys.get(input.folder) ?? "" },
-          source ? { source } : {},
+          { ...(source ? { source } : {}), ...(merged.length ? { also: merged } : {}) },
         );
       }
       break;
@@ -284,10 +290,14 @@ export function change(state, action, user, users, uuid, now = Date.now()) {
         requireThat(
           Array.isArray(action.players) &&
             action.players.length > 0 &&
-            action.players.length <= users.length,
+            action.players.length <= users.length + e.awards.length,
         );
         for (const id of action.players) {
-          requireThat(users.some((p) => p.id === id && !p.isGM && p.role > 0));
+          // A revoke may also clear an award held by an account that no longer exists.
+          requireThat(
+            users.some((p) => p.id === id && !p.isGM && p.role > 0) ||
+              (action.op === "revoke" && e.awards.some((a) => a.user === id)),
+          );
           if (action.op === "revoke")
             e.awards = e.awards.filter((a) => a.user !== id);
           else if (!e.awards.some((a) => a.user === id))

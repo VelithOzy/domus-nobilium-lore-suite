@@ -29,13 +29,6 @@ export const button = (
   attrs = "",
 ) =>
   `<button type="button" data-act="${action}" data-id="${escape(id)}" class="${style}" title="${escape(label)}" aria-label="${escape(label)}" ${attrs}>${glyph ? icon(glyph) : ""}${style.includes("square") ? "" : `<span>${escape(label)}</span>`}</button>`;
-export const options = (items, selected, t) =>
-  items
-    .map(
-      (v) =>
-        `<option value="${escape(v)}" ${v === selected ? "selected" : ""}>${escape(t(v))}</option>`,
-    )
-    .join("");
 // A styled single-choice menu standing in for <select>. The value lives in a hidden
 // input, so forms and change handlers read it exactly as they would a select.
 // items: {value, label, icon?, dot?, tone?, hint?} or {group: label} to start a labelled group.
@@ -114,7 +107,18 @@ export function prose(text, route, resolve = () => null) {
     list = null;
     items = [];
   };
+  // One blank line only separates paragraphs; a longer run leaves one empty line.
+  let blanks = 0;
   for (const line of String(text ?? "").split("\n")) {
+    if (!line.trim()) {
+      blanks++;
+      continue;
+    }
+    if (blanks > 1 && out.length + items.length) {
+      close();
+      out.push("<p><br></p>");
+    }
+    blanks = 0;
     const bullet = line.match(/^• (.*)$/),
       numbered = line.match(/^(\d{1,3})\. (.+)$/);
     if (bullet || numbered) {
@@ -143,7 +147,7 @@ export function prose(text, route, resolve = () => null) {
     }
     const tag = line.startsWith("## ") ? "h3" : "p";
     const content = inline(tag === "h3" ? line.slice(3) : line, resolve);
-    out.push(`<${tag}>${content || "<br>"}</${tag}>`);
+    out.push(`<${tag}>${content}</${tag}>`);
   }
   close();
   return out.join("");
@@ -204,7 +208,7 @@ export function form(kind, e, t, route, folders, authors) {
     sections.entities.includes(kind) ? "name" : "title",
   );
   const picked = (key, inner) =>
-    `<div class="field ${key}"><span>${escape(t(key))}</span>${inner}</div>`;
+    `<div class="field pick-${key}"><span>${escape(t(key))}</span>${inner}</div>`;
   const place = folders
     ? picked(
         "folder",
