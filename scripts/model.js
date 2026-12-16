@@ -13,7 +13,8 @@ export const fields = {
   achievement: ["subtitle"],
   npc: ["occupation", "affiliation", "location", "motive", "notes"],
   faction: ["leader", "base", "goals", "allies", "rivals", "notes"],
-  pantheon: ["deities", "domains", "symbols", "rites", "temples", "notes"],
+  // One god or entity per entry; its folder is its pantheon.
+  pantheon: ["epithet", "domains", "symbols", "rites", "temples", "notes"],
   place: ["region", "notes"],
   theory: ["body"],
   prelude: ["body"],
@@ -45,7 +46,11 @@ export const mayEdit = (user, entry) =>
   user.isGM || (entry.author === user.id && mayCreate(user, entry.kind));
 export const mayFolder = (user, folder) =>
   user.isGM || (folder.author === user.id && user.role >= 1);
-export const relic = (i) => "modules/" + ID + "/assets/relic-" + i + ".webp";
+// Earlier versions bundled nine achievement icons at these paths. The files are gone:
+// achievements that still point at one show the placeholder and drop it when saved.
+export const oldRelic = (path) =>
+  typeof path === "string" &&
+  /^modules\/domus-nobilium-lore-suite\/assets\/relic-\d+\.webp$/.test(path);
 export function validImage(path) {
   if (
     typeof path !== "string" ||
@@ -65,7 +70,7 @@ export function validImage(path) {
     return false;
   }
 }
-// Web images are accepted from the GM and trusted players. Imported journals often use them.
+// Web images are accepted from the GM and trusted players.
 export function remoteImage(path) {
   if (typeof path !== "string" || path.length > 512 || /["'<>\s\\]/.test(path))
     return false;
@@ -82,11 +87,58 @@ export function remoteImage(path) {
   }
 }
 export const anyImage = (path) => validImage(path) || remoteImage(path);
-const imageLines = (text) =>
+// Entries written before a pantheon became one god or entity may still hold a "deities"
+// text. The editor puts it at the top of the notes, under a heading, until the notes hold it.
+export function carry(e, heading) {
+  const old = typeof e?.deities === "string" ? e.deities.trim() : "";
+  const notes = e?.notes ?? "";
+  if (!old || notes.includes(old)) return notes;
+  return `## ${heading}\n${old}` + (notes ? "\n\n" + notes : "");
+}
+// Any address Foundry or its host may hand back for a picture: a path inside Foundry's files
+// (any characters, a query string), or an http(s) address such as a host's storage or CDN, which
+// may have no extension. Other schemes, paths that climb out of the files, and characters that
+// never belong in an address are refused.
+export function safeImage(path) {
+  if (
+    typeof path !== "string" ||
+    !path ||
+    path.length > 2048 ||
+    /[\x00-\x1f\x7f\\<>"`]/.test(path)
+  )
+    return false;
+  if (/^[a-z][a-z\d+.-]*:/i.test(path)) {
+    if (/\s/.test(path)) return false;
+    try {
+      const url = new URL(path);
+      return (
+        ["http:", "https:"].includes(url.protocol) &&
+        !url.username &&
+        !url.password
+      );
+    } catch {
+      return false;
+    }
+  }
+  const file = path.split(/[?#]/)[0];
+  try {
+    const decoded = decodeURIComponent(file);
+    return (
+      /\.(webp|png|jpe?g|gif|avif|svg|bmp|apng)$/i.test(decoded) &&
+      !/^[\s/]|[\x00-\x1f\x7f\\:]|(?:^|\/)\.\.?(?:\/|$)/.test(decoded)
+    );
+  } catch {
+    return false;
+  }
+}
+export const webImage = (path) => safeImage(path) && /^https?:/i.test(path);
+// The origin of a web image, compared with the storage origins the GM trusts.
+export const originOf = (path) => (webImage(path) ? new URL(path).origin : "");
+export const imageLines = (text) =>
   new Set(
     [...String(text ?? "").matchAll(/^!\[[^\]]*\]\((.+)\)$/gm)]
       .map((m) => m[1])
-      .filter(remoteImage),
+      .filter(webImage),
   );
 function requireThat(condition, code = "invalid") {
   if (!condition) throw Error(code);
@@ -98,7 +150,7 @@ function clean(v, limit, required = false) {
   return v.trim();
 }
 const limitOf = (field) => limits[field] ?? limits.field;
-function details(input, kind, user, old) {
+function details(input, kind, user, old, hosts = []) {
   requireThat(input && typeof input === "object");
   const data = { title: clean(input.title, limits.title, true) };
   for (const field of fields[kind])
@@ -113,20 +165,23 @@ function details(input, kind, user, old) {
     data.dead = input.dead === true;
   }
   if (pictured(kind)) {
-    const image = input.image ?? "";
-    // Entities may go without a picture and show a monogram. Achievements always need one.
-    requireThat(anyImage(image) || (image === "" && kind !== "achievement"));
+    const image = oldRelic(input.image) ? "" : (input.image ?? "");
+    // Without a picture, entities show a monogram and achievements a placeholder.
+    requireThat(safeImage(image) || image === "");
     data.image = image;
   }
-  // Players keep web images that are already there but cannot add new ones.
+  // Players keep web images that are already there and may add ones from the world's own
+  // file storage (the GM passes its origins as `hosts`), but no other web address.
   if (user.role < 2) {
+    const stored = (url) => hosts.includes(originOf(url));
     for (const field of ["body", "notes"]) {
       if (!(field in data)) continue;
       const before = imageLines(old?.[field]);
       for (const url of imageLines(data[field]))
-        requireThat(before.has(url), "remote");
+        requireThat(before.has(url) || stored(url), "remote");
     }
-    if (remoteImage(data.image)) requireThat(old?.image === data.image, "remote");
+    if (webImage(data.image))
+      requireThat(old?.image === data.image || stored(data.image), "remote");
   }
   return data;
 }
@@ -137,9 +192,21 @@ const extras = (kind) =>
       ? { votes: [], comments: [], status: "open", heat: "" }
       : {};
 const same = (a, b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
+// Who may be named author of an entry: an account whose role still lets it write that kind,
+// so that being the author always means being able to edit.
+export const mayAuthor = (user, kind) => Boolean(user) && mayCreate(user, kind);
 
 // Only called on the elected GM. Identity and time come from Foundry, never the request.
-export function change(state, action, user, users, uuid, now = Date.now()) {
+// `hosts` lists the origins of the world's own file storage, as the GM's client knows them.
+export function change(
+  state,
+  action,
+  user,
+  users,
+  uuid,
+  now = Date.now(),
+  hosts = [],
+) {
   requireThat(user?.role >= 1, "forbidden");
   requireThat(action && typeof action === "object");
   const entries = structuredClone(state.entries ?? []);
@@ -153,7 +220,7 @@ export function change(state, action, user, users, uuid, now = Date.now()) {
     );
     return id;
   };
-  const create = (kind, input, extra = {}) => {
+  const create = (kind, input) => {
     requireThat(kinds.includes(kind) && mayCreate(user, kind), "forbidden");
     entries.unshift({
       id: uuid(),
@@ -161,10 +228,9 @@ export function change(state, action, user, users, uuid, now = Date.now()) {
       author: user.id,
       created: now,
       revision: 1,
-      ...details(input, kind, user),
+      ...details(input, kind, user, undefined, hosts),
       folder: folderFor(kind, input.folder),
       ...extras(kind),
-      ...extra,
     });
   };
   const folderName = (kind, name, except) => {
@@ -178,9 +244,16 @@ export function change(state, action, user, users, uuid, now = Date.now()) {
     return value;
   };
   switch (action.op) {
-    case "create":
+    case "create": {
       create(action.kind, action.data);
+      // GMs may write an entry in someone else's name. Anyone else's choice is ignored.
+      const author = action.data.author;
+      if (user.isGM && author && author !== user.id) {
+        requireThat(mayAuthor(users.find((u) => u.id === author), action.kind));
+        entries[0].author = author;
+      }
       break;
+    }
     case "starter":
       requireThat(
         user.isGM && !entries.some((x) => x.kind === "achievement"),
@@ -190,44 +263,6 @@ export function change(state, action, user, users, uuid, now = Date.now()) {
       for (const input of action.data.slice().reverse())
         create("achievement", input);
       break;
-    case "import": {
-      requireThat(user.isGM, "forbidden");
-      requireThat(
-        Array.isArray(action.data) &&
-          action.data.length <= 500 &&
-          action.data.every((x) => x && typeof x === "object") &&
-          Array.isArray(action.folders) &&
-          action.folders.length <= 200,
-      );
-      const keys = new Map();
-      for (const f of action.folders) {
-        requireThat(filed.includes(f?.kind) && typeof f.key === "string");
-        const name = clean(f.name, limits.folder, true);
-        let folder = folders.find((x) => x.kind === f.kind && same(x.name, name));
-        if (!folder) {
-          folder = { id: uuid(), kind: f.kind, name, author: user.id, created: now };
-          folders.push(folder);
-        }
-        keys.set(f.key, folder.id);
-      }
-      const sources = new Set(entries.flatMap((x) => [x.source, ...(x.also ?? [])]).filter(Boolean));
-      for (const input of action.data.slice().reverse()) {
-        const source = clean(input?.source ?? "", 200);
-        // Pages merged into this one (a map folded into its place) count as imported too.
-        const also = input.also ?? [];
-        requireThat(Array.isArray(also) && also.length <= 50);
-        const merged = also.map((x) => clean(x, 200)).filter(Boolean);
-        if (source && sources.has(source)) continue;
-        sources.add(source);
-        for (const x of merged) sources.add(x);
-        create(
-          input.kind,
-          { ...input, folder: keys.get(input.folder) ?? "" },
-          { ...(source ? { source } : {}), ...(merged.length ? { also: merged } : {}) },
-        );
-      }
-      break;
-    }
     case "folder":
       requireThat(
         filed.includes(action.kind) && mayCreate(user, action.kind),
@@ -275,12 +310,16 @@ export function change(state, action, user, users, uuid, now = Date.now()) {
         requireThat(user.isGM || !e.awards?.length, "forbidden");
         if (action.op === "delete") entries.splice(entries.indexOf(e), 1);
         else {
-          Object.assign(e, details(action.data, e.kind, user, e));
+          Object.assign(e, details(action.data, e.kind, user, e, hosts));
+          // The retired "deities" text leaves the entry only once the notes carry it.
+          const legacy = typeof e.deities === "string" ? e.deities.trim() : "";
+          if ("deities" in e && (!legacy || String(e.notes).includes(legacy)))
+            delete e.deities;
           if (action.data && "folder" in action.data)
             e.folder = folderFor(e.kind, action.data.folder);
           const author = action.data?.author;
           if (user.isGM && author && author !== e.author) {
-            requireThat(users.some((u) => u.id === author && u.role >= 1));
+            requireThat(mayAuthor(users.find((u) => u.id === author), e.kind));
             e.author = author;
           }
           e.revision++;

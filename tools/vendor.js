@@ -1,9 +1,8 @@
 import fs from "node:fs";
 const assets = "assets/";
 for (const [family, faces] of [
-  ["cinzel", ["600-normal"]],
-  ["source-sans-3", ["400-normal", "600-normal"]],
-  ["eb-garamond", ["400-normal", "400-italic", "600-normal"]],
+  ["source-sans-3", ["400-normal", "400-italic", "600-normal"]],
+  ["literata", ["400-normal", "400-italic", "600-normal"]],
 ]) {
   const root = "node_modules/@fontsource/" + family + "/";
   fs.copyFileSync(root + "LICENSE", assets + family + "-LICENSE.txt");

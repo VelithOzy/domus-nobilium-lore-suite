@@ -4,9 +4,9 @@
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { change } from "../scripts/model.js";
 
 const ID = "domus-nobilium-lore-suite";
-const FIXTURES = "tests/fixtures/export";
 const PICTURE = "assets/dusk.webp";
 const STORED = new RegExp("^modules/" + ID + "/storage/\\w+\\.webp$");
 const RAIL = {
@@ -14,7 +14,7 @@ const RAIL = {
     "Achievements",
     "NPCs",
     "Factions",
-    "Pantheons",
+    "Gods & Entities",
     "Places",
     "Theories",
     "Preludes",
@@ -24,7 +24,7 @@ const RAIL = {
     "Conquistas",
     "PNJs",
     "Facções",
-    "Panteões",
+    "Deuses e Entidades",
     "Locais",
     "Teorias",
     "Prelúdios",
@@ -36,34 +36,42 @@ const MSG = {
     "Only the GM and trusted players can add web images. Upload the image or use a Foundry path.",
   offline: "No GM is connected. You can read, but changes can't be saved.",
   retry: "Your draft is still here. Try again when a GM reconnects.",
-  nothing: "Nothing new to import with these choices.",
+  uploadFailed:
+    "The picture was not saved: Foundry's file storage did not accept the upload. The browser console (F12) shows why.",
 };
 
 fs.mkdirSync("dist", { recursive: true });
 const browser = await chromium.launch({ channel: "chrome", headless: true });
-const context = await browser.newContext({
-  viewport: { width: 1440, height: 940 },
-});
-await context.route("**/*", (route) => {
-  const url = new URL(route.request().url());
-  if (url.host !== "journal.test") return route.abort();
-  const path = decodeURIComponent(url.pathname)
-    .replace("/modules/" + ID + "/", "")
-    .replace(/^\//, "");
-  if (!path)
-    return route.fulfill({
-      contentType: "text/html",
-      body: '<!DOCTYPE html><script type="module" src="/tests/foundry.js"></script>',
-    });
-  // Imported and uploaded pictures don't exist here: they fail like a missing file would.
-  if (!/^(tests|scripts|assets|styles)\//.test(path) || !fs.existsSync(path))
-    return route.abort();
-  return route.fulfill({ path });
-});
+// The hosted variant's storage serves every picture from a CDN host.
+const CDN_HOST = "media.hosted.test";
+async function serve(ctx) {
+  await ctx.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.host === CDN_HOST)
+      return route.fulfill({ path: PICTURE, contentType: "image/webp" });
+    if (url.host !== "journal.test") return route.abort();
+    const path = decodeURIComponent(url.pathname)
+      .replace("/modules/" + ID + "/", "")
+      .replace(/^\//, "");
+    if (!path)
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<!DOCTYPE html><script type="module" src="/tests/foundry.js"></script>',
+      });
+    // Uploaded pictures don't exist here: they fail like a missing file would.
+    if (!/^(tests|scripts|assets|styles)\//.test(path) || !fs.existsSync(path))
+      return route.abort();
+    return route.fulfill({ path });
+  });
+}
+const viewport = { width: 1440, height: 940 };
+const context = await browser.newContext({ viewport });
+await serve(context);
 
 // ---------- helpers ----------
 const pages = {},
-  errors = [];
+  errors = [],
+  logged = [];
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 // Retries a block of assertions until it passes, for state that arrives through the GM.
 async function eventually(check, timeout = 9000) {
@@ -118,6 +126,9 @@ const heading = (p) => p.locator("main header h1");
 const sheetTitle = (p) => p.locator("#panel .sheet-head h2");
 const isFocused = (loc) =>
   loc.evaluate((el) => el.getRootNode().activeElement === el);
+// Upload requests the client's FilePicker received (see tests/foundry.js).
+const uploadsOf = (p) =>
+  p.evaluate(() => window.files.calls.filter((c) => c.startsWith("upload ")).length);
 
 async function go(p, kind) {
   await p.locator(`.rail nav [data-act="kind"][data-id="${kind}"]`).click();
@@ -163,10 +174,10 @@ async function chooseByKeys(p, menu, keys) {
 }
 
 // The world as the GM holds it.
-const world = () => pages.gm.evaluate(() => window.snapshot());
-async function stored(kind, title) {
+const world = (set = pages) => set.gm.evaluate(() => window.snapshot());
+async function stored(kind, title, set = pages) {
   const key = kind === "achievement" ? "journal" : "entries-" + kind;
-  return (await world())[key]?.entries?.find((e) => e.title === title);
+  return (await world(set))[key]?.entries?.find((e) => e.title === title);
 }
 const folders = async () => (await world()).folders?.folders ?? [];
 
@@ -194,19 +205,19 @@ async function shell() {
   for (const p of [gm, trusted, player]) {
     assert.deepEqual(await texts(p.locator(".rail nav .kind > span")), RAIL.en);
     assert.deepEqual(await texts(p.locator(".rail nav > .group")), [
-      "Entities",
       "Lore",
+      "Stories",
     ]);
   }
   await player.bringToFront();
   for (const [kind, title, eyebrow] of [
-    ["npc", "NPCs", "Entities"],
-    ["faction", "Factions", "Entities"],
-    ["pantheon", "Pantheons", "Entities"],
-    ["place", "Places", "Entities"],
-    ["theory", "Theories", "Lore"],
-    ["prelude", "Preludes", "Lore"],
-    ["chronicle", "Chronicles", "Lore"],
+    ["npc", "NPCs", "Lore"],
+    ["faction", "Factions", "Lore"],
+    ["pantheon", "Gods & Entities", "Lore"],
+    ["place", "Places", "Lore"],
+    ["theory", "Theories", "Stories"],
+    ["prelude", "Preludes", "Stories"],
+    ["chronicle", "Chronicles", "Stories"],
     ["achievement", "Achievements", ""],
   ]) {
     await go(player, kind);
@@ -222,7 +233,7 @@ async function shell() {
     );
     assert.equal(await player.locator(".rail nav .kind.selected").count(), 1);
   }
-  // Players can't create achievements; trusted players can. Only the GM imports.
+  // Players can't create achievements; trusted players can.
   assert.equal(await act(player, "new").count(), 0);
   await expectText(
     trusted.locator('.toolbar [data-act="new"]'),
@@ -231,12 +242,8 @@ async function shell() {
   await go(player, "npc");
   await expectText(player.locator('.toolbar [data-act="new"]'), "New NPC");
   await go(player, "achievement");
-  assert.equal(await gm.locator('.top-actions [data-act="import"]').count(), 1);
-  for (const p of [trusted, player])
-    assert.equal(await act(p, "import").count(), 0);
   await openPanel(player, act(player, "settings"));
   await expectText(sheetTitle(player), "Settings");
-  assert.equal(await act(player, "import").count(), 0);
   assert.equal(await act(player, "export").count(), 0);
   await closePanel(player);
   await noOverflow(player, "1440 empty");
@@ -247,9 +254,13 @@ async function achievements() {
   const { gm, trusted, player } = pages;
   await gm.bringToFront();
   await expectText(act(gm, "starter"), "Add 9 starter achievements");
+  assert.equal(await gm.locator("#list .empty img").count(), 0);
   await act(gm, "starter").click();
   for (const p of [gm, trusted, player])
     await expectCount(p.locator(".medal"), 9);
+  // The starter set has no pictures: every seal shows the trophy.
+  await expectCount(gm.locator(".medal .seal > svg"), 9);
+  assert.equal(await gm.locator(".medal .seal img").count(), 0);
   await expectText(
     gm.locator(".rail nav .kind[data-id=achievement] small"),
     "0/9",
@@ -388,251 +399,201 @@ async function achievements() {
   await expectTexts(gm.locator("#list .medal h2"), ["Dragonheart"]);
   await gm.locator("#search").fill("");
   await expectCount(gm.locator(".medal"), 9);
+  await seals();
   await screenshot(gm, "ui-achievements.png");
   step("achievements: grant, revoke, roster, filters, search");
 }
 
-async function importJournals() {
+// Achievement pictures sit in a square frame; without one, or with a bundled icon of an
+// earlier version or a missing file, the frame shows the trophy.
+async function seals() {
+  const { gm } = pages;
+  const relic = "modules/" + ID + "/assets/relic-3.webp";
+  const art = "modules/" + ID + "/" + PICTURE;
+  const asked = [];
+  const listen = (request) => asked.push(request.url());
+  context.on("request", listen);
+  await gm.evaluate(
+    async ([id, images]) => {
+      const journal = structuredClone(game.settings.get(id, "journal"));
+      for (const e of journal.entries)
+        if (e.title in images) e.image = images[e.title];
+      await game.settings.set(id, "journal", journal);
+    },
+    [
+      ID,
+      {
+        "First Blood": relic,
+        Dragonheart: art,
+        "Kingmaker": "worlds/test/missing.webp",
+      },
+    ],
+  );
+  const picture = medal(gm, "Dragonheart").locator(".seal img");
+  await picture.waitFor();
+  await eventually(async () => {
+    const box = await medal(gm, "Dragonheart").locator(".seal").boundingBox();
+    const img = await picture.boundingBox();
+    assert.ok(Math.abs(box.width - box.height) < 0.5, "the seal is square");
+    assert.ok(box.width - img.width <= 2.5, "the picture fills the seal");
+    assert.ok(await picture.evaluate((el) => el.complete && el.naturalWidth > 0));
+  });
+  for (const title of ["First Blood", "Kingmaker"])
+    await eventually(async () => {
+      assert.equal(await medal(gm, title).locator(".seal img").count(), 0, title);
+      assert.equal(await medal(gm, title).locator(".seal > svg").count(), 1, title);
+    });
+  const radius = await medal(gm, "Dragonheart")
+    .locator(".seal")
+    .evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius));
+  assert.ok(radius <= 6, `the seal has square corners, got ${radius}px`);
+  context.off("request", listen);
+  assert.ok(!asked.some((url) => url.includes("relic")), "bundled icons are never requested");
+  // The editor shows no picture for the bundled icon, and saving drops it.
+  await openPanel(gm, medal(gm, "First Blood").locator(".hit"));
+  await gm.locator('#panel [data-act="edit"]').click();
+  await gm.locator('#panel [name="image"]').waitFor({ state: "attached" });
+  assert.equal(await gm.locator('#panel [name="image"]').inputValue(), "");
+  await gm.locator("#panel #current .seal > svg").waitFor();
+  await save(gm);
+  await eventually(async () =>
+    assert.equal((await stored("achievement", "First Blood")).image, ""),
+  );
+}
+
+// Older worlds hold entries made from Foundry journal pages. They carry the page they came
+// from (`source`) and pages merged into them (`also`), and links may point at those pages.
+const page = (journal, id) => `JournalEntry.${journal}.JournalEntryPage.${id}`;
+const LEGACY = {
+  yara: page("NpcJournal00001", "YaraVenn00000001"),
+  ordem: page("OrgJournal00001", "OrdemBrasa000001"),
+  porto: page("PlaceJournal0001", "PortoCinza000001"),
+  portoMap: page("MapJournal000001", "PortoCinzaMap001"),
+  continente: page("MapJournal000001", "WorldMap00000001"),
+  teorias: page("TheoryJournal001", "Theory0000000001"),
+  areias: page("PreludeJournal01", "Prelude000000001"),
+};
+async function legacyEntries() {
   const { gm, trusted, player } = pages;
-  await gm.bringToFront();
-  await openPanel(gm, gm.locator('.top-actions [data-act="import"]'));
-  await expectText(sheetTitle(gm), "Import journals");
-  await gm.locator("#panel .dropzone").waitFor();
-  await expectText(act(gm, "pickDir"), "Choose exported folder");
-  await gm.locator("#importDir").setInputFiles(FIXTURES);
-  await gm.locator("form.plan").waitFor();
-  await expectContains(
-    gm.locator("form.plan .found"),
-    "Journals: 6 · Pages: 8",
-  );
-  await expectText(
-    gm.locator("#panel .warn"),
-    "Files left out because they aren't Foundry journal exports: 1",
-  );
-  assert.deepEqual(await texts(gm.locator("form.plan tr.path th")), [
-    "Histórias dos Jogadores",
-    "Mundo e Lore",
-    "Pessoas e Facções",
-  ]);
-  const plan = () =>
-    gm
-      .locator("form.plan tbody tr:not(.path)")
-      .evaluateAll((rows) =>
-        Object.fromEntries(
-          rows.map((r) => [
-            r.querySelector("td b").textContent,
-            r.querySelector('input[name^="target:"]').value,
-          ]),
-        ),
-      );
-  assert.deepEqual(await plan(), {
-    "Prelúdio dos Jogadores": "prelude",
-    Teorias: "theory",
-    Locations: "place",
-    Maps: "place",
-    NPCs: "npc",
-    Organizations: "faction",
-  });
-  const row = (name) =>
-    gm
-      .locator("form.plan tbody tr")
-      .filter({ has: gm.locator("td > b", { hasText: exact(name) }) });
-  assert.equal(
-    await row("NPCs")
-      .locator('[role=option][data-value="skip"]')
-      .getAttribute("data-label"),
-    "Don't import",
-  );
-  // The page players can't see stays out unless asked for.
-  await expectText(row("NPCs").locator("td small"), "Hidden from players: 1");
-  await expectText(row("NPCs").locator("td.num"), "1");
-  const summary = gm.locator("#importSummary");
-  await expectText(
-    summary,
-    "Will create up to 1 Preludes, 1 Theories, 3 Places, 1 NPCs, 1 Factions",
-  );
-  await gm.locator("#hidden").check();
-  await expectText(row("NPCs").locator("td.num"), "2");
-  assert.equal(await row("NPCs").locator("td small").count(), 0);
-  await expectText(
-    summary,
-    "Will create up to 1 Preludes, 1 Theories, 3 Places, 2 NPCs, 1 Factions",
-  );
-  await gm.locator("#hidden").uncheck();
-  await expectText(
-    summary,
-    "Will create up to 1 Preludes, 1 Theories, 3 Places, 1 NPCs, 1 Factions",
-  );
+  // Built with the model, then given their Foundry pages, as an import used to leave them.
+  const admin = { id: "gm", role: 4, isGM: true };
+  let n = 0,
+    state = { entries: [], folders: await folders() };
+  const run = (action) =>
+    (state = change(
+      state,
+      action,
+      admin,
+      [admin],
+      () => "Legacy" + String(++n).padStart(10, "0"),
+      Date.now() - 86400000,
+    ));
+  run({ op: "folder", kind: "prelude", name: "Prelúdio dos Jogadores" });
+  const preludes = state.folders.at(-1).id;
+  const seed = [
+    [
+      "npc",
+      {
+        title: "Yara Venn",
+        relation: "neutral",
+        dead: true,
+        occupation: "Capitã do porto",
+        affiliation: "Ordem da Brasa",
+        notes: "Serve a [Ordem da Brasa](@JournalEntry.OrgJournal00001).",
+      },
+      { source: LEGACY.yara },
+    ],
+    [
+      "faction",
+      { title: "Ordem da Brasa", leader: "Ancião Tor" },
+      { source: LEGACY.ordem },
+    ],
+    [
+      "place",
+      { title: "Porto Cinza", region: "Costa Cinza" },
+      { source: LEGACY.porto, also: [LEGACY.portoMap] },
+    ],
+    ["place", { title: "Continente" }, { source: LEGACY.continente }],
+    [
+      "theory",
+      { title: "O farol mente", body: "Ninguém acende o farol." },
+      { source: LEGACY.teorias },
+    ],
+    [
+      "prelude",
+      {
+        title: "Areias",
+        folder: preludes,
+        body: `Partiu de [Porto Cinza](@${LEGACY.portoMap}) com [Yara](@${LEGACY.yara}).`,
+      },
+      { source: LEGACY.areias },
+    ],
+  ];
+  for (const [kind, data, from] of seed) {
+    run({ op: "create", kind, data });
+    Object.assign(state.entries[0], from);
+  }
+  const seeded = { folders: { folders: state.folders } };
+  for (const e of state.entries)
+    (seeded["entries-" + e.kind] ??= { entries: [] }).entries.push(e);
+  await gm.evaluate((w) => window.publish({ world: w }), seeded);
 
-  // Row menus: skip by click, Escape closes only the menu, restore by keyboard.
-  const theories = row("Teorias").locator(".menu");
-  await choose(theories, "skip");
-  await eventually(async () =>
-    assert.match(await row("Teorias").getAttribute("class"), /\boff\b/),
-  );
-  assert.ok(
-    await row("Teorias").locator('input[name^="folder:"]').isDisabled(),
-  );
-  await expectText(
-    summary,
-    "Will create up to 1 Preludes, 3 Places, 1 NPCs, 1 Factions",
-  );
-  await theories.locator(".menu-button").click();
-  await theories.locator(".menu-list").waitFor();
-  await gm.keyboard.press("Escape");
-  await theories.locator(".menu-list").waitFor({ state: "hidden" });
-  assert.ok(
-    await gm.locator("form.plan").isVisible(),
-    "Escape keeps the import open",
-  );
-  assert.ok(
-    await isFocused(theories.locator(".menu-button")),
-    "focus returns to the trigger",
-  );
-  // skip → npc → faction → pantheon → place → theory
-  await chooseByKeys(gm, theories, [
-    "ArrowDown",
-    "ArrowDown",
-    "ArrowDown",
-    "ArrowDown",
-    "ArrowDown",
-  ]);
-  assert.equal((await plan()).Teorias, "theory");
-  await expectText(
-    summary,
-    "Will create up to 1 Preludes, 1 Theories, 3 Places, 1 NPCs, 1 Factions",
-  );
-  await screenshot(gm, "ui-import.png");
-
-  await gm.locator("form.plan button[type=submit]").click();
-  await gm.locator("#panel .import.done").waitFor();
-  await expectText(
-    gm.locator("#panel .import.done .lede"),
-    "Import finished. Entries created: 6.",
-  );
-  const tally = await gm
-    .locator("#panel .tally-list li")
-    .evaluateAll((items) =>
-      Object.fromEntries(
-        items.map((li) => [
-          li.querySelector("button").textContent.trim(),
-          li.querySelector("b").textContent,
-        ]),
-      ),
-    );
-  assert.deepEqual(tally, {
-    Preludes: "1",
-    Theories: "1",
-    Places: "2",
-    NPCs: "1",
-    Factions: "1",
-  });
-  const notes = await texts(gm.locator("#panel .import.done ul.notes li"));
-  assert.ok(
-    notes.includes("Hidden from players, left out: 1"),
-    notes.join(" | "),
-  );
-  assert.ok(
-    notes.includes("Images with addresses that can't be shown here: 1"),
-    notes.join(" | "),
-  );
-  await act(gm, "goto", "npc").click();
-  await gm.locator("#panel").waitFor({ state: "hidden" });
-  await expectText(heading(gm), "NPCs");
-  await expectTexts(gm.locator("#list article h2"), ["Yara Venn"]);
-
-  // The NPC: dead marker, Simple Quest facts, secrets stripped, links followed.
+  // Links resolve by the page, by a merged page and by the journal that holds the page.
   await player.bringToFront();
-  await go(player, "npc");
-  await eventually(async () =>
-    assert.match(
-      await card(player, "Yara Venn").getAttribute("class"),
-      /\bdead\b/,
-    ),
-  );
-  await card(player, "Yara Venn").locator(".died").waitFor();
-  await open(player, "Yara Venn");
-  const facts = await player
-    .locator("#panel dl.facts > div")
-    .evaluateAll((rows) =>
-      Object.fromEntries(
-        rows.map((r) => [
-          r.querySelector("dt").textContent,
-          r.querySelector("dd").textContent,
-        ]),
-      ),
-    );
-  assert.deepEqual(facts, {
-    "Role or occupation": "Capitã do porto",
-    Affiliation: "Ordem da Brasa",
-  });
+  await go(player, "prelude");
+  await open(player, "Areias");
+  await player
+    .locator("#panel .prose button.link", { hasText: "Porto Cinza" })
+    .click();
+  await expectText(sheetTitle(player), "Porto Cinza");
+  await expectContains(player.locator("#panel dl.facts"), "Costa Cinza");
+  await player.locator('#panel [aria-label="Back to Areias"]').click();
+  await player
+    .locator("#panel .prose button.link", { hasText: "Yara" })
+    .click();
+  await expectText(sheetTitle(player), "Yara Venn");
   await expectText(player.locator("#panel .tag.dead"), "Dead");
-  const prose = clean(await player.locator("#panel .prose").textContent());
-  assert.ok(prose.includes("Comandou o porto por vinte anos."), prose);
-  assert.ok(prose.includes("Idade: 41"), prose);
-  assert.ok(!prose.includes("GM only"), "secret section stripped");
   await player
     .locator("#panel .prose button.link", { hasText: "Ordem da Brasa" })
     .click();
   await expectText(sheetTitle(player), "Ordem da Brasa");
   await expectContains(player.locator("#panel dl.facts"), "Ancião Tor");
-  await player.locator('#panel [aria-label="Back to Yara Venn"]').click();
-  await expectText(sheetTitle(player), "Yara Venn");
-  await closePanel(player);
-
-  // A map with a place's name joins that place.
-  await go(player, "place");
-  await expectTexts(player.locator("#list article h2"), [
-    "Continente",
-    "Porto Cinza",
-  ]);
-  await open(player, "Porto Cinza");
-  await expectContains(player.locator("#panel dl.facts"), "Costa Cinza");
-  const sections = await texts(player.locator("#panel .prose h3"));
-  assert.deepEqual(sections, ["Na campanha", "Points of interest"]);
-  const points = await texts(player.locator("#panel .prose li"));
-  assert.ok(points.includes("Farol — Aceso toda noite."), points.join(" | "));
-  assert.ok(
-    !points.some((p) => p.includes("Esconderijo")),
-    "hidden marker left out",
-  );
-  assert.equal(
-    (await stored("place", "Porto Cinza")).image,
-    "worlds/test/maps/porto-cinza.webp",
-  );
+  for (const title of ["Yara Venn", "Areias"]) {
+    await player.keyboard.press("Escape");
+    await expectText(sheetTitle(player), title);
+  }
   await closePanel(player);
   await go(player, "achievement");
 
-  // Importing the same folder again adds nothing.
+  // Editing keeps the pages an entry came from; deleting works as for any entry.
   await gm.bringToFront();
-  await openPanel(gm, gm.locator('.top-actions [data-act="import"]'));
-  await gm.locator("#importDir").setInputFiles(FIXTURES);
-  await gm.locator("form.plan").waitFor();
-  await expectText(
-    row("NPCs").locator("td small").first(),
-    "Already imported: 1",
+  await go(gm, "place");
+  await expectTexts(gm.locator("#list article h2"), [
+    "Continente",
+    "Porto Cinza",
+  ]);
+  await open(gm, "Porto Cinza");
+  await openPanel(gm, gm.locator('#panel [data-act="edit"]'));
+  await gm.locator('#panel [name="region"]').fill("Costa Cinzenta");
+  await save(gm);
+  await eventually(async () => {
+    const porto = await stored("place", "Porto Cinza");
+    assert.equal(porto.region, "Costa Cinzenta");
+    assert.equal(porto.source, LEGACY.porto);
+    assert.deepEqual(porto.also, [LEGACY.portoMap]);
+  });
+  const continente = (await stored("place", "Continente")).id;
+  await open(gm, "Continente");
+  await act(gm, "delete", continente).click();
+  await eventually(async () =>
+    assert.equal(await stored("place", "Continente"), undefined),
   );
-  await expectText(
-    row("Locations").locator("td small").first(),
-    "Already imported: 1",
-  );
-  // The map page merged into "Porto Cinza" counts as imported too, so nothing is new.
-  await expectText(row("Maps").locator("td small").first(), "Already imported: 2");
-  await expectText(summary, "Pick where at least one journal goes.");
-  await gm.locator("form.plan button[type=submit]").click();
-  await expectText(gm.locator("#panel [role=alert]"), MSG.nothing);
-  assert.equal(await gm.locator("#panel .import.done").count(), 0);
-  // This world's journals.
-  await act(gm, "pickWorld").click();
-  await expectContains(gm.locator("form.plan .found"), "This world");
-  assert.deepEqual(await plan(), { História: "chronicle" });
-  await expectTexts(gm.locator("form.plan tr.path th"), ["Diário / Mundo"]);
-  await closePanel(gm);
-  for (const p of [trusted, player])
-    assert.equal(await act(p, "import").count(), 0);
-  step(
-    "import: plan, hidden pages, result, conversions, re-import, world journals",
-  );
+  await gm.locator("#panel").waitFor({ state: "hidden" });
+  await expectTexts(gm.locator("#list article h2"), ["Porto Cinza"]);
+  await go(gm, "achievement");
+  for (const p of [gm, trusted, player])
+    assert.equal(await p.locator('[data-act="import"]').count(), 0);
+  step("legacy entries: links by Foundry page, edit keeps the source, delete");
 }
 
 async function foldersAndMenus() {
@@ -680,7 +641,7 @@ async function foldersAndMenus() {
   await expectText(folderRow("Allies").locator("small"), "1");
   await folderRow("Allies").click();
   await expectText(heading(gm), "Allies");
-  await expectText(gm.locator("main .eyebrow"), "Entities / NPCs");
+  await expectText(gm.locator("main .eyebrow"), "Lore / NPCs");
   await gm.locator('.rail nav .kind.parent[data-id="npc"]').waitFor();
   await expectTexts(gm.locator("#list article h2"), ["Yara Venn"]);
   await tree.locator('[data-act="folder"][data-id="none"]').click();
@@ -813,6 +774,187 @@ async function foldersAndMenus() {
   step(
     "folders and menus: tree, drag, move, author, filter, sort, rename, delete",
   );
+}
+
+async function gods() {
+  const { gm, player } = pages;
+  const tree = gm.locator(".rail nav .tree");
+  const heads = (p) => p.locator("#list .pantheon-head h2");
+  await gm.bringToFront();
+  await go(gm, "pantheon");
+  await expectText(heading(gm), "Gods & Entities");
+  await expectText(gm.locator("main .eyebrow"), "Lore");
+  await expectText(
+    gm.locator("main .lede"),
+    "One god, spirit or other power per entry. Group them in pantheons.",
+  );
+  await expectText(gm.locator("#list .empty h2"), "Nothing here yet");
+  await expectText(
+    gm.locator("#list .empty p"),
+    "Record a god, spirit or other power of your world.",
+  );
+  await expectText(gm.locator('.toolbar [data-act="new"]'), "New god or entity");
+
+  // Here a folder is a pantheon.
+  await expectAttr(tree, "aria-label", "Pantheons");
+  await expectText(tree.locator('[data-act="newFolder"]'), "New pantheon");
+  for (const name of ["Os Deuses Antigos", "Corte Infernal"]) {
+    await openPanel(gm, tree.locator('[data-act="newFolder"]'));
+    await expectText(sheetTitle(gm), "New pantheon");
+    await expectText(gm.locator("#panel label.field"), "Pantheon name");
+    await gm.locator('#panel [name="name"]').fill(name);
+    await save(gm);
+  }
+  const ids = Object.fromEntries(
+    (await folders()).filter((f) => f.kind === "pantheon").map((f) => [f.name, f.id]),
+  );
+  await expectTexts(tree.locator('[data-act="folder"] > span'), [
+    "Corte Infernal",
+    "Os Deuses Antigos",
+    "No pantheon",
+  ]);
+
+  // A new god starts in the selected pantheon; its form names the pantheon after the epithet.
+  await tree.locator(`[data-act="folder"][data-id="${ids["Os Deuses Antigos"]}"]`).click();
+  await expectText(gm.locator("#list .empty h2"), "This pantheon is empty");
+  await newEntry(gm, "Velaria", {
+    epithet: "Mother of Storms",
+    domains: "Storms, Sea, Vengeance",
+    symbols: "A broken anchor",
+    rites: "Salt before every voyage",
+    temples: "The lighthouse",
+    notes: "Daughter of the first lightning.",
+  });
+  assert.deepEqual(
+    await gm
+      .locator("#panel .fields [name]")
+      .evaluateAll((all) => all.map((n) => n.name)),
+    ["title", "epithet", "folder", "domains", "symbols", "rites", "temples", "author"],
+  );
+  await expectText(gm.locator("#panel .pick-folder > span"), "Pantheon");
+  await expectAttr(
+    gm.locator('#panel [name="epithet"]'),
+    "placeholder",
+    "A short title, such as Mother of Storms",
+  );
+  const pick = gm.locator("#panel .pick-folder .menu");
+  assert.equal(await pick.locator("input").inputValue(), ids["Os Deuses Antigos"]);
+  await save(gm);
+  assert.equal((await stored("pantheon", "Velaria")).folder, ids["Os Deuses Antigos"]);
+  await newEntry(gm, "Mammon", { epithet: "Prince of Greed", domains: "Gold" });
+  await choose(gm.locator("#panel .pick-folder .menu"), ids["Corte Infernal"]);
+  await save(gm);
+  await newEntry(gm, "Spirit of the Grove");
+  await choose(gm.locator("#panel .pick-folder .menu"), "");
+  await expectText(gm.locator("#panel .pick-folder .menu-value"), "No pantheon");
+  await save(gm);
+  await expectTexts(gm.locator("#list article h2"), ["Velaria"]);
+  assert.equal(await gm.locator("#list .pantheon-group").count(), 0);
+
+  // The whole kind groups gods under their pantheons, those in none last.
+  await go(gm, "pantheon");
+  await gm.locator('.rail nav .kind.selected[data-id="pantheon"]').waitFor();
+  await expectTexts(heads(gm), ["Corte Infernal", "Os Deuses Antigos", "No pantheon"]);
+  await expectTexts(gm.locator("#list article h2"), [
+    "Mammon",
+    "Velaria",
+    "Spirit of the Grove",
+  ]);
+  await expectText(card(gm, "Velaria").locator(".epithet"), "Mother of Storms");
+  await expectTexts(card(gm, "Velaria").locator(".domains > span"), [
+    "Storms",
+    "Sea",
+    "Vengeance",
+  ]);
+  assert.equal(await card(gm, "Spirit of the Grove").locator(".epithet").count(), 0);
+  // Search and sort keep the grouping; empty pantheons drop out.
+  await gm.locator("#search").fill("vengeance");
+  await expectTexts(heads(gm), ["Os Deuses Antigos"]);
+  await expectTexts(gm.locator("#list article h2"), ["Velaria"]);
+  await gm.locator("#search").fill("nobody at all");
+  await expectText(gm.locator("#list .empty h2"), "No matches");
+  await gm.locator("#search").fill("");
+  await choose(menuOf(gm, "#sort"), "recent");
+  await expectTexts(heads(gm), ["Corte Infernal", "Os Deuses Antigos", "No pantheon"]);
+  await choose(menuOf(gm, "#sort"), "title");
+  await noOverflow(gm, "1440 pantheon");
+
+  // The entry page: epithet under the name, domains as tags, the rest as facts.
+  await open(gm, "Velaria");
+  await expectText(gm.locator("#panel .sheet-head h2"), "Velaria");
+  await expectText(gm.locator("#panel .sheet-head .epithet"), "Mother of Storms");
+  await expectTexts(gm.locator("#panel .divine .tag"), ["Storms", "Sea", "Vengeance"]);
+  await expectTexts(gm.locator("#panel .facts dt"), [
+    "Symbols",
+    "Tenets and rites",
+    "Holy sites",
+  ]);
+  // Who may move it reads the pantheon in the menu; others in the header.
+  await expectText(gm.locator("#panel .move > span"), "Pantheon");
+  await expectText(menuOf(gm, "#move").locator(".menu-value"), "Os Deuses Antigos");
+  assert.equal(await gm.locator("#panel .divine .of").count(), 0);
+  await expectContains(gm.locator("#panel .prose"), "Daughter of the first lightning.");
+  await screenshot(gm, "ui-gods.png");
+  await closePanel(gm);
+  await player.bringToFront();
+  await go(player, "pantheon");
+  await open(player, "Velaria");
+  await expectText(player.locator("#panel .divine .of b"), "Os Deuses Antigos");
+  assert.equal(await player.locator("#panel .move").count(), 0);
+  await closePanel(player);
+
+  // An entry from before keeps its deities in view until an edit carries them into the notes.
+  await gm.bringToFront();
+  await gm.evaluate(
+    async ([ID]) => {
+      const { entries } = game.settings.get(ID, "entries-pantheon");
+      await game.settings.set(ID, "entries-pantheon", {
+        entries: [
+          ...entries,
+          {
+            id: "legacyPantheon01",
+            kind: "pantheon",
+            author: "gm",
+            created: 1,
+            revision: 1,
+            title: "The Old Faith",
+            deities: "Velaria, Orn",
+            domains: "",
+            symbols: "",
+            rites: "",
+            temples: "",
+            notes: "Older than the kingdom.",
+            image: "",
+            folder: "",
+          },
+        ],
+      });
+    },
+    [ID],
+  );
+  await open(gm, "The Old Faith");
+  await expectTexts(gm.locator("#panel .facts dt"), ["Deities"]);
+  await expectText(gm.locator("#panel .facts dd"), "Velaria, Orn");
+  await openPanel(gm, gm.locator('#panel [data-act="edit"]'));
+  await expectText(
+    gm.locator("#panel .notice.moved"),
+    "The old “Deities” text is now at the top of the notes. Save to keep it there.",
+  );
+  assert.equal(
+    await gm.locator('#panel [name="notes"]').inputValue(),
+    "## Deities\nVelaria, Orn\n\nOlder than the kingdom.",
+  );
+  await save(gm);
+  const faith = await stored("pantheon", "The Old Faith");
+  assert.ok(!("deities" in faith));
+  assert.equal(faith.notes, "## Deities\nVelaria, Orn\n\nOlder than the kingdom.");
+  await open(gm, "The Old Faith");
+  assert.equal(await gm.locator("#panel .facts").count(), 0);
+  await expectContains(gm.locator("#panel .prose h3"), "Deities");
+  await openPanel(gm, gm.locator('#panel [data-act="edit"]'));
+  assert.equal(await gm.locator("#panel .notice.moved").count(), 0);
+  await closePanel(gm);
+  step("gods and entities: pantheons, grouping, entry page, old deities kept");
 }
 
 async function theories() {
@@ -967,7 +1109,7 @@ async function lore() {
   await player.locator('#panel [aria-label="Back to Arrival"]').click();
   await expectText(sheetTitle(player), "Arrival");
   await closePanel(player);
-  // The imported prelude's @UUID link points at the imported NPC too.
+  // A link to the Foundry page an entry came from opens that entry.
   await open(player, "Areias");
   await player
     .locator("#panel .prose button.link", { hasText: "Yara" })
@@ -978,6 +1120,120 @@ async function lore() {
   await expectText(sheetTitle(player), "Areias");
   await closePanel(player);
   step("lore: prelude toolbar, preview, links");
+}
+
+// Preludes: the author and GMs change them; everyone else reads them and is told who may.
+async function authorship() {
+  const { gm, trusted, player } = pages;
+  const controls = (p) =>
+    p.locator('#panel [data-act="edit"], #panel [data-act="delete"], #panel #move');
+  const note = (p) => p.locator("#panel .locked");
+  const authorMenu = (p) => p.locator("#panel .pick-author .menu");
+  async function mayChange(p, title) {
+    await open(p, title);
+    await expectCount(controls(p), 3);
+    assert.equal(await note(p).count(), 0);
+    await closePanel(p);
+    assert.equal(await card(p, title).getAttribute("draggable"), "true");
+  }
+  async function readOnly(p, title, text) {
+    await open(p, title);
+    await expectText(note(p), text);
+    await expectCount(controls(p), 0);
+    await closePanel(p);
+    assert.equal(await card(p, title).getAttribute("draggable"), null);
+  }
+
+  // A player writes one: they may change it, another player only reads it.
+  await player.bringToFront();
+  await go(player, "prelude");
+  await newEntry(player, "Letters home", { body: "Dear mother, the sea is grey." });
+  assert.equal(await player.locator("#panel .pick-author").count(), 0);
+  await save(player);
+  assert.equal((await stored("prelude", "Letters home")).author, "player");
+  await mayChange(player, "Letters home");
+  await trusted.bringToFront();
+  await go(trusted, "prelude");
+  await card(trusted, "Letters home").waitFor();
+  await readOnly(trusted, "Letters home", "Read-only · only Aldric and the GM can edit");
+
+  // The GM may change anyone's and hands it to Mira; the page the player has open follows.
+  await player.bringToFront();
+  await open(player, "Letters home");
+  await gm.bringToFront();
+  await go(gm, "prelude");
+  await mayChange(gm, "Letters home");
+  await open(gm, "Letters home");
+  await openPanel(gm, gm.locator('#panel [data-act="edit"]'));
+  await expectText(authorMenu(gm).locator(".menu-value"), "Aldric");
+  await expectText(
+    gm.locator("#panel .pick-author .hint"),
+    "Only the author and the GM can edit this entry.",
+  );
+  // Only accounts that may write preludes are offered.
+  await expectTexts(authorMenu(gm).locator("[role=option]"), [
+    "Game Master",
+    "Mira",
+    "Aldric",
+    "Elowen",
+  ]);
+  await choose(authorMenu(gm), "trusted");
+  await save(gm);
+  assert.equal((await stored("prelude", "Letters home")).author, "trusted");
+  await expectText(note(player), "Read-only · only Mira and the GM can edit");
+  await expectCount(controls(player), 0);
+  await closePanel(player);
+  await readOnly(player, "Letters home", "Read-only · only Mira and the GM can edit");
+  await trusted.bringToFront();
+  await mayChange(trusted, "Letters home");
+  await open(trusted, "Letters home");
+  await openPanel(trusted, trusted.locator('#panel [data-act="edit"]'));
+  assert.equal(await trusted.locator("#panel .pick-author").count(), 0);
+  await trusted.locator('#panel [name="title"]').fill("Letters from Mira");
+  await save(trusted);
+  await card(gm, "Letters from Mira").waitFor();
+
+  // A new prelude is the GM's unless they choose an author; theirs only GMs change.
+  await gm.bringToFront();
+  await newEntry(gm, "Court of Ash", { body: "The throne was cold." });
+  await expectText(authorMenu(gm).locator(".menu-value"), "Game Master");
+  await save(gm);
+  assert.equal((await stored("prelude", "Court of Ash")).author, "gm");
+  await newEntry(gm, "The smith's son", { body: "Iron and ash." });
+  await choose(authorMenu(gm), "player");
+  await save(gm);
+  assert.equal((await stored("prelude", "The smith's son")).author, "player");
+  await player.bringToFront();
+  await card(player, "Court of Ash").waitFor();
+  await readOnly(player, "Court of Ash", "Read-only · only the GM can edit");
+  await mayChange(player, "The smith's son");
+  await trusted.bringToFront();
+  await card(trusted, "The smith's son").waitFor();
+  await readOnly(trusted, "The smith's son", "Read-only · only Aldric and the GM can edit");
+
+  // An author whose account is gone: only GMs, who keep it or hand it on.
+  await gm.evaluate(async (id) => {
+    const key = "entries-prelude";
+    const entries = window.snapshot()[key].entries.map((e) =>
+      e.title === "The smith's son" ? { ...e, author: "ghost" } : e,
+    );
+    await game.settings.set(id, key, { entries });
+  }, ID);
+  await readOnly(trusted, "The smith's son", "Read-only · only the GM can edit");
+  await gm.bringToFront();
+  await open(gm, "The smith's son");
+  await openPanel(gm, gm.locator('#panel [data-act="edit"]'));
+  await expectText(authorMenu(gm).locator(".menu-value"), "Former player");
+  await save(gm);
+  assert.equal((await stored("prelude", "The smith's son")).author, "ghost");
+  await open(gm, "The smith's son");
+  await openPanel(gm, gm.locator('#panel [data-act="edit"]'));
+  await choose(authorMenu(gm), "player");
+  await save(gm);
+  assert.equal((await stored("prelude", "The smith's son")).author, "player");
+  await player.bringToFront();
+  await mayChange(player, "The smith's son");
+  step("authorship: preludes are changed by their author and GMs, read by everyone");
 }
 
 async function images() {
@@ -1046,16 +1302,7 @@ async function images() {
 
   // The GM uploads a portrait: it is cropped to the card's shape first.
   await gm.bringToFront();
-  await gm.evaluate(() => {
-    const picker = foundry.applications.apps.FilePicker;
-    const upload = picker.uploadPersistent;
-    window.uploads = [];
-    picker.uploadPersistent = (id, path, file, ...rest) => {
-      window.uploads.push(file.name);
-      return upload(id, path, file, ...rest);
-    };
-  });
-  const uploads = () => gm.evaluate(() => window.uploads.length);
+  const uploads = () => uploadsOf(gm);
   await go(gm, "npc");
   await newEntry(gm, "Lady Corvina");
   await gm.locator('#panel [data-act="image"]').click();
@@ -1124,6 +1371,39 @@ async function images() {
   await gm.locator("#picker").waitFor({ state: "hidden" });
   await closePanel(gm);
   assert.equal(await uploads(), 1);
+  // An achievement crops to a square, previewed in its square seal.
+  await go(gm, "achievement");
+  await newEntry(gm, "Stormcaller", { subtitle: "Survive the tempest." });
+  await gm.locator('#panel [data-act="image"]').click();
+  await gm.locator("#file").setInputFiles(PICTURE);
+  await eventually(async () => {
+    const box = await gm.locator("#cropper .crop-window").boundingBox();
+    assert.ok(
+      box.width > 0 && Math.abs(box.width - box.height) < 0.5,
+      `achievement crop is 1:1, got ${box.width}x${box.height}`,
+    );
+  });
+  for (const sel of ["#cropper .crop-window", "#cropper .crop-previews .seal"]) {
+    const radius = await gm
+      .locator(sel)
+      .evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius));
+    assert.ok(radius <= 6, `${sel} is square, got ${radius}px`);
+  }
+  await gm.locator('#cropper [data-crop="apply"]').click();
+  await gm.locator("#cropper").waitFor({ state: "hidden" });
+  assert.match(await gm.locator('#panel [name="image"]').inputValue(), STORED);
+  // A full square: the corners are kept, not cleared to a circle.
+  const [w, h, corner] = await gm.evaluate(async () => {
+    const bitmap = await createImageBitmap(window.uploaded);
+    const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+    ctx.drawImage(bitmap, 0, 0);
+    return [bitmap.width, bitmap.height, ctx.getImageData(0, 0, 1, 1).data[3]];
+  });
+  assert.equal(w, h, "the stored achievement picture is square");
+  assert.equal(corner, 255, "the corner is opaque");
+  await gm.locator("#panel #current .seal").waitFor();
+  await gm.locator("#panel .crop-open").waitFor();
+  await closePanel(gm);
   step("images: permissions, web images, upload with crop, cancel");
 }
 
@@ -1181,12 +1461,103 @@ async function offline() {
   step("offline: notice, draft kept, retry after reconnect");
 }
 
+// Reading font and text size are per user and only change the long reading text.
+async function readingPrefs() {
+  const { trusted, gm } = pages;
+  await trusted.bringToFront();
+  await go(trusted, "theory");
+  const host = (p) =>
+    p.evaluate((id) => ({ ...document.getElementById(id).dataset }), ID);
+  const looks = (p, sel) =>
+    p
+      .locator(sel)
+      .first()
+      .evaluate((el) => {
+        const css = getComputedStyle(el);
+        return [css.fontFamily.split(",")[0], css.fontSize];
+      });
+  assert.deepEqual(await host(trusted), {
+    readingFont: "serif",
+    textSize: "normal",
+  });
+  await open(trusted, "The bell tolls twice");
+  assert.deepEqual(await looks(trusted, "#panel .prose"), [
+    "dn-literata",
+    "18px",
+  ]);
+  assert.equal(
+    (await looks(trusted, "#panel .sheet-head h2"))[0],
+    "dn-literata",
+  );
+  await closePanel(trusted);
+
+  await openPanel(trusted, act(trusted, "settings"));
+  const font = menuOf(trusted, "#readingFont"),
+    size = menuOf(trusted, "#textSize");
+  await expectText(font.locator(".menu-value"), "Serif (Literata)");
+  await expectText(size.locator(".menu-value"), "Normal");
+  await font.locator(".menu-button").click();
+  assert.deepEqual(await texts(font.locator("[role=option]")), [
+    "Serif (Literata)",
+    "Sans-serif (Source Sans 3)",
+  ]);
+  await font.locator(".menu-button").click();
+  await choose(font, "sans");
+  await chooseByKeys(trusted, size, ["End"]);
+  await eventually(async () =>
+    assert.deepEqual(await host(trusted), {
+      readingFont: "sans",
+      textSize: "xlarge",
+    }),
+  );
+  await closePanel(trusted);
+  await open(trusted, "The bell tolls twice");
+  assert.deepEqual(await looks(trusted, "#panel .prose"), [
+    "dn-source-sans-3",
+    "22px",
+  ]);
+  // Titles and the interface keep their faces.
+  assert.equal(
+    (await looks(trusted, "#panel .sheet-head h2"))[0],
+    "dn-literata",
+  );
+  assert.deepEqual(await looks(trusted, "#panel .byline"), [
+    "dn-source-sans-3",
+    "14px",
+  ]);
+  await closePanel(trusted);
+  // Kept on reopening, and nobody else's journal changes.
+  await openPanel(trusted, act(trusted, "settings"));
+  await expectText(
+    trusted.locator("#panel .menu:has(#textSize) .menu-value"),
+    "Extra large",
+  );
+  await choose(menuOf(trusted, "#textSize"), "large");
+  await expectAttr(trusted.locator("#" + ID), "data-text-size", "large");
+  await closePanel(trusted);
+  assert.deepEqual(await host(gm), {
+    readingFont: "serif",
+    textSize: "normal",
+  });
+  // Back to the defaults for the rest of the run.
+  await openPanel(trusted, act(trusted, "settings"));
+  await choose(menuOf(trusted, "#readingFont"), "serif");
+  await choose(menuOf(trusted, "#textSize"), "normal");
+  await closePanel(trusted);
+  assert.deepEqual(await host(trusted), {
+    readingFont: "serif",
+    textSize: "normal",
+  });
+  step("reading: font and text size per user");
+}
+
 async function layout() {
   const { gm, player } = pages;
   await gm.bringToFront();
   for (const kind of [
     "achievement",
     "npc",
+    "pantheon",
     "place",
     "theory",
     "prelude",
@@ -1203,9 +1574,29 @@ async function layout() {
   await closePanel(player);
   await expectTexts(player.locator(".rail nav .kind > span"), RAIL.pt);
   assert.deepEqual(await texts(player.locator(".rail nav > .group")), [
-    "Entidades",
+    "Lore",
     "História",
   ]);
+  await go(player, "pantheon");
+  await expectText(heading(player), "Deuses e Entidades");
+  await expectText(
+    player.locator('.toolbar [data-act="new"]'),
+    "Novo deus ou entidade",
+  );
+  await expectAttr(player.locator(".rail nav .tree"), "aria-label", "Panteões");
+  await expectTexts(player.locator("#list .pantheon-head h2"), [
+    "Corte Infernal",
+    "Os Deuses Antigos",
+    "Sem panteão",
+  ]);
+  await open(player, "Velaria");
+  await expectTexts(player.locator("#panel .facts dt"), [
+    "Símbolos",
+    "Preceitos e ritos",
+    "Locais sagrados",
+  ]);
+  await expectText(player.locator("#panel .divine .of span"), "Panteão");
+  await closePanel(player);
   await go(player, "npc");
   await expectText(heading(player), "PNJs");
   await expectText(player.locator('.toolbar [data-act="new"]'), "Novo PNJ");
@@ -1220,6 +1611,7 @@ async function layout() {
   for (const kind of [
     "achievement",
     "npc",
+    "pantheon",
     "place",
     "theory",
     "prelude",
@@ -1241,10 +1633,131 @@ async function layout() {
   step("layout: no overflow at 1440 and 390, Portuguese labels");
 }
 
+// Uploading, choosing a Foundry file and portraits, on plain Foundry and on a host that keeps
+// files in its own storage (see "?hosted" in tests/foundry.js).
+async function storage(set, onHost) {
+  const { gm, player } = set;
+  const label = onHost ? "hosted" : "plain";
+  const dusk = "modules/" + ID + "/assets/dusk.webp";
+  const UPLOADED = onHost
+    ? new RegExp(`^https://media\\.hosted\\.test/modules%2F${ID}%2Fstorage/\\w+\\?v=1$`)
+    : STORED;
+  const LIBRARY = onHost ? "https://media.hosted.test/library/banner?sig=9" : dusk;
+  const dialogOpen = (p) =>
+    p.evaluate((id) => document.getElementById(id).shadowRoot.querySelector("dialog").open, ID);
+  const loaded = (img) => img.evaluate((el) => el.complete && el.naturalWidth > 0);
+
+  // Portraits: the character's picture (a CDN address on the host), else its token image when
+  // the portrait is Foundry's default, else initials when the file is missing.
+  await gm.bringToFront();
+  await go(gm, "achievement");
+  const portrait = (name) => gm.locator(`.roster .face[aria-label="${name}"] img`);
+  await eventually(async () => {
+    assert.equal(await portrait("Aldric").getAttribute("src"), "/" + dusk);
+    assert.ok(await loaded(portrait("Aldric")), "the token image shows");
+  });
+  if (onHost)
+    await eventually(async () => {
+      assert.equal(
+        await portrait("Mira").getAttribute("src"),
+        "https://media.hosted.test/portraits/mira?sig=1",
+      );
+      assert.ok(await loaded(portrait("Mira")), "the CDN portrait shows");
+    });
+  await expectCount(portrait("Elowen"), 0);
+  await expectText(gm.locator('.roster .face[aria-label="Elowen"] .monogram'), "E");
+
+  // A player uploads without cropping. On the host, the address comes from storage the GM
+  // hasn't seen yet: the GM finds that file in the host's listing and accepts it.
+  await player.bringToFront();
+  await go(player, "npc");
+  await newEntry(player, `Wren (${label})`);
+  await player.locator('#panel [data-act="image"]').click();
+  await player.locator("#file").setInputFiles(PICTURE);
+  await player.locator("#cropper .crop-sheet").waitFor();
+  await player.locator('#cropper [data-crop="skip"]').click();
+  await player.locator("#cropper").waitFor({ state: "hidden" });
+  const fromPlayer = await player.locator('#panel [name="image"]').inputValue();
+  assert.match(fromPlayer, UPLOADED);
+  await save(player);
+  assert.equal((await stored("npc", `Wren (${label})`, set)).image, fromPlayer);
+  if (onHost)
+    assert.deepEqual((await world(set)).hosts.hosts, ["https://media.hosted.test"]);
+  // A web address typed by a player must still be the world's own storage.
+  await newEntry(player, `Wren's map (${label})`);
+  await player.locator('#panel [data-act="image"]').click();
+  await player.locator('#picker [name="path"]').fill("https://images.example.test/x.webp");
+  await player.locator("#picker form.path button[type=submit]").click();
+  await player.locator("#picker [role=alert]").waitFor();
+  await player.locator('#picker [name="path"]').fill(LIBRARY);
+  await player.locator("#picker form.path button[type=submit]").click();
+  await player.locator("#picker").waitFor({ state: "hidden" });
+  assert.equal(await player.locator('#panel [name="image"]').inputValue(), LIBRARY);
+  await save(player);
+  assert.equal((await stored("npc", `Wren's map (${label})`, set)).image, LIBRARY);
+
+  // The GM picks an existing file in Foundry's own file browser. The journal steps aside and
+  // comes back with the unsaved form as it was.
+  await gm.bringToFront();
+  await go(gm, "npc");
+  await newEntry(gm, `Corvin (${label})`, { occupation: "Herald" });
+  await gm.locator('#panel [data-act="image"]').click();
+  await gm.locator('#picker [data-act="browse"]').click();
+  await gm.locator("#file-picker").waitFor();
+  assert.equal(await dialogOpen(gm), false, "the journal steps aside");
+  await gm.locator("#file-picker .close").click();
+  await gm.locator("#file-picker").waitFor({ state: "detached" });
+  await eventually(async () => assert.equal(await dialogOpen(gm), true));
+  await gm.locator("#picker .sheet").waitFor();
+  assert.equal(await gm.locator('#panel [name="image"]').inputValue(), "");
+  await gm.locator('#picker [data-act="browse"]').click();
+  await gm.locator(`#file-picker [data-path="${LIBRARY}"]`).click();
+  await eventually(async () => assert.equal(await dialogOpen(gm), true));
+  await gm.locator("#picker").waitFor({ state: "hidden" });
+  assert.equal(await gm.locator('#panel [name="image"]').inputValue(), LIBRARY);
+  assert.equal(await gm.locator('#panel [name="title"]').inputValue(), `Corvin (${label})`);
+  assert.equal(await gm.locator('#panel [name="occupation"]').inputValue(), "Herald");
+  await save(gm);
+  assert.equal((await stored("npc", `Corvin (${label})`, set)).image, LIBRARY);
+  await expectCount(card(gm, `Corvin (${label})`).locator(".frame img"), 1);
+  assert.ok(await loaded(card(gm, `Corvin (${label})`).locator(".frame img")));
+
+  // When the storage refuses, the user sees what failed and why; the console has the details.
+  await newEntry(gm, `Seraphine (${label})`);
+  await gm.evaluate(() => (window.files.refuse = "Storage quota exceeded"));
+  const before = logged.length;
+  await gm.locator('#panel [data-act="image"]').click();
+  await gm.locator("#file").setInputFiles(PICTURE);
+  await gm.locator("#cropper .crop-sheet").waitFor();
+  await gm.locator('#cropper [data-crop="skip"]').click();
+  await expectText(
+    gm.locator("#cropper [role=alert]"),
+    MSG.uploadFailed + " (Storage quota exceeded)",
+  );
+  assert.ok(
+    logged.slice(before).some((m) => m.startsWith(`gm: ${ID} | upload failed`)),
+    "the failure is logged with the module's name",
+  );
+  // Then it works: crop and use.
+  await gm.evaluate(() => delete window.files.refuse);
+  await gm.locator('#cropper [data-crop="apply"]').click();
+  await gm.locator("#cropper").waitFor({ state: "hidden" });
+  const fromGM = await gm.locator('#panel [name="image"]').inputValue();
+  assert.match(fromGM, UPLOADED);
+  await save(gm);
+  assert.equal((await stored("npc", `Seraphine (${label})`, set)).image, fromGM);
+  // The host's own FilePicker class did the work; Foundry's base class was never asked.
+  for (const p of [gm, player]) {
+    const calls = await p.evaluate(() => window.files.calls);
+    assert.ok(!calls.some((c) => c.startsWith("base-class")), calls.join("\n"));
+  }
+  step(`storage (${label}): portraits, upload, crop, Foundry files, failures`);
+}
+
 // ---------- run ----------
-try {
-  for (const actor of ["gm", "trusted", "player", "away"]) {
-    const p = (pages[actor] = await context.newPage());
+async function boot(set, ctx, actors, query = "") {
+  for (const actor of actors) {
+    const p = (set[actor] = await ctx.newPage());
     p.setDefaultTimeout(9000);
     p.on("pageerror", (e) => {
       errors.push(actor + ": " + e.message);
@@ -1252,29 +1765,45 @@ try {
     });
     // Deletes and discards ask with window.confirm.
     p.on("dialog", (d) => d.accept());
+    p.on("console", (m) => {
+      if (m.type() === "error") logged.push(actor + ": " + m.text());
+    });
     await p.exposeFunction("publish", (msg) =>
       Promise.all(
-        Object.entries(pages)
+        Object.entries(set)
           .filter(([id]) => id !== "away")
           .map(([, q]) =>
             q.evaluate(([a, m]) => window.receive(a, m), [actor, msg]),
           ),
       ),
     );
-    await p.goto("https://journal.test/#" + actor);
+    await p.goto("https://journal.test/" + query + "#" + actor);
     await p.waitForFunction(() => window.game?.ready);
     await p.keyboard.press("j");
     await p.locator("dialog").waitFor();
   }
+}
+try {
+  await boot(pages, context, ["gm", "trusted", "player", "away"]);
   await shell();
   await achievements();
-  await importJournals();
+  await legacyEntries();
   await foldersAndMenus();
+  await gods();
   await theories();
   await lore();
+  await authorship();
   await images();
+  await storage(pages, false);
   await offline();
+  await readingPrefs();
   await layout();
+  // The same journal on a host that keeps files in its own storage.
+  const hosted = {};
+  const hostedContext = await browser.newContext({ viewport });
+  await serve(hostedContext);
+  await boot(hosted, hostedContext, ["gm", "player"], "?hosted");
+  await storage(hosted, true);
   assert.deepEqual(errors, []);
   console.log(
     "UI tests passed for the GM, a trusted player, a player and an offline client.",

@@ -1,5 +1,5 @@
 // Frame a picture the way its entry shows it, then upload a small WebP of that frame.
-import { relic, validImage } from "./model.js";
+import { validImage } from "./model.js";
 import { escape as esc, icon } from "./render.js";
 
 const MAX_ZOOM = 4;
@@ -18,10 +18,9 @@ const shapes = {
 const summaries = {
   npc: ["occupation", "affiliation"],
   faction: ["base", "leader"],
-  pantheon: ["domains", "deities"],
+  pantheon: ["epithet", "domains"],
   place: ["region"],
 };
-const relics = relic("").replace(/\.webp$/, "");
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // Width over height from a computed aspect-ratio such as "3 / 4", "1" or "auto 16 / 10".
 const ratio = (el) => {
@@ -35,9 +34,8 @@ const button = (act, label, glyph = "", style = "") => {
   return `<button type="button" data-crop="${act}" class="${style}" ${square ? `title="${esc(label)}" aria-label="${esc(label)}"` : ""}>${glyph ? icon(glyph) : ""}${square ? "" : `<span>${esc(label)}</span>`}</button>`;
 };
 
-// Stored raster pictures can be cropped again. Relics, SVG and web images can't.
-export const croppable = (path) =>
-  validImage(path) && !/\.svg$/i.test(path) && !path.startsWith(relics);
+// Stored raster pictures can be cropped again. SVG and web images can't.
+export const croppable = (path) => validImage(path) && !/\.svg$/i.test(path);
 
 async function load(source, route) {
   const file = source instanceof Blob;
@@ -124,7 +122,7 @@ class Cropper {
    <div class="sheet-head"><h2>${esc(t("crop"))}</h2><div class="row end">${button("cancel", t("close"), "x", "square")}</div></div>
    <div class="sheet-body">
     <div class="crop-main">
-     <div class="crop-stage" role="application" tabindex="0" aria-label="${esc(t("cropArea"))}" aria-describedby="cropKeys"><div class="crop-window ${kind === "achievement" ? "round" : ""}"></div></div>
+     <div class="crop-stage" role="application" tabindex="0" aria-label="${esc(t("cropArea"))}" aria-describedby="cropKeys"><div class="crop-window"></div></div>
      <div class="crop-zoom">${button("out", t("cropZoomOut"), "zoom-out", "square")}<input type="range" id="cropZoom" min="1" max="${MAX_ZOOM}" step="0.01" value="1" aria-label="${esc(t("cropZoom"))}">${button("in", t("cropZoomIn"), "zoom-in", "square")}<span class="crop-pct" aria-hidden="true">100%</span>${button("reset", t("cropReset"), "rotate-ccw", "square")}</div>
     </div>
     <div class="crop-side">
@@ -163,7 +161,7 @@ class Cropper {
       this.views.push({
         box,
         img,
-        pos: box.matches(".crop-round") ? 0.5 : this.anchor,
+        pos: this.anchor,
       });
     }
     this.listen();
@@ -178,7 +176,7 @@ class Cropper {
       String(journal.$(`#panel [name="${name}"]`)?.value ?? "").trim();
     const title = esc(value("title") || t(kind));
     if (kind === "achievement")
-      return `<div class="crop-card medals"><article class="medal won"><button type="button" class="hit" tabindex="-1"><span class="seal"><span class="crop-round" data-live></span></span><span class="copy"><h2>${title}</h2><p>${esc(value("subtitle"))}</p></span></button></article></div>`;
+      return `<div class="crop-card medals"><article class="medal won"><button type="button" class="hit" tabindex="-1"><span class="seal" data-live></span><span class="copy"><h2>${title}</h2><p>${esc(value("subtitle"))}</p></span></button></article></div>`;
     const sub = (summaries[kind] ?? []).map(value).filter(Boolean).join(" · ");
     const mood = kind === "npc" ? value("relation") : "";
     return `<div class="crop-card gallery ${kind}"><article class="figure"><button type="button" class="hit" tabindex="-1"><span class="frame cover" data-live></span><span class="caption"><h2>${title}</h2>${sub ? `<span class="sub">${esc(sub)}</span>` : ""}</span>${mood ? `<span class="mood ${esc(mood)}">${esc(t(mood))}</span>` : ""}</button></article></div>
@@ -386,13 +384,6 @@ class Cropper {
     const ctx = canvas.getContext("2d");
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(this.img, sx, sy, sw, sh, 0, 0, w, h);
-    if (this.kind === "achievement") {
-      // The seal is round: clear the corners.
-      ctx.globalCompositeOperation = "destination-in";
-      ctx.beginPath();
-      ctx.arc(w / 2, h / 2, Math.min(w, h) / 2, 0, 2 * Math.PI);
-      ctx.fill();
-    }
     let blob;
     try {
       blob = await new Promise((resolve) =>

@@ -4,14 +4,15 @@ import {
   filed,
   mayCreate,
   mayEdit,
+  mayAuthor,
   mayFolder,
-  relic,
   relations,
   sections,
   states,
   heats,
-  validImage,
-  remoteImage,
+  safeImage,
+  webImage,
+  originOf,
 } from "./model.js";
 import { templates } from "./text.js";
 import {
@@ -32,19 +33,10 @@ import {
   plural,
   sectionOf,
   form,
-  swatches,
+  seal,
   tags,
+  domainsOf,
 } from "./render.js";
-import {
-  build,
-  chunks,
-  defaultFolder,
-  dropped,
-  guess,
-  readFiles,
-  survey,
-  targets,
-} from "./import.js";
 import { cropButton, openCropper } from "./cropper.js";
 
 const norm = (v) =>
@@ -55,7 +47,7 @@ const norm = (v) =>
 const summaries = {
   npc: ["occupation", "affiliation"],
   faction: ["base", "leader"],
-  pantheon: ["domains", "deities"],
+  pantheon: ["epithet", "domains"],
   place: ["region"],
 };
 
@@ -63,6 +55,8 @@ export class Journal {
   constructor(api) {
     this.api = api;
     this.t = api.t;
+    // Some words change with the kind: for gods and entities, a folder is a pantheon.
+    this.tk = (key, kind = this.kind) => this.t(key + ":" + kind) || this.t(key);
     this.kind = "achievement";
     this.trail = [];
     this.pendingAwards = new Map();
@@ -77,22 +71,20 @@ export class Journal {
       "error",
       (event) => {
         const img = event.target;
-        if (img.tagName !== "IMG" || img.dataset.fallback) return;
-        // Portraits fall back to the monogram underneath.
-        if (img.closest(".frame, .face")) return img.remove();
-        img.dataset.fallback = "true";
-        img.classList.add("relic");
-        img.src = api.route(relic(1));
+        if (img.tagName !== "IMG") return;
+        // Achievements fall back to the trophy; portraits to the monogram underneath.
+        if (img.closest(".seal")) img.insertAdjacentHTML("afterend", icon("trophy"));
+        img.remove();
       },
       true,
     );
     for (const [family, weight, style = "normal"] of [
-      ["cinzel", 600],
       ["source-sans-3", 400],
+      ["source-sans-3", 400, "italic"],
       ["source-sans-3", 600],
-      ["eb-garamond", 400],
-      ["eb-garamond", 400, "italic"],
-      ["eb-garamond", 600],
+      ["literata", 400],
+      ["literata", 400, "italic"],
+      ["literata", 600],
     ]) {
       const font = new FontFace(
         "dn-" + family,
@@ -135,11 +127,10 @@ export class Journal {
         this.query = event.target.value;
         this.list();
       }
-      if (this.mode !== "import" && event.target.closest("#panel form"))
-        this.dirty = true;
+      if (event.target.closest("#panel form")) this.dirty = true;
     });
     this.win.addEventListener("change", (event) => {
-      const { id, value, files, name } = event.target;
+      const { id, value, files } = event.target;
       if (["filter", "sort"].includes(id)) {
         this[id] = value;
         this.draw();
@@ -150,6 +141,11 @@ export class Journal {
           await api.setLanguage(value);
           this.settings();
           this.draw();
+        });
+      if (id === "readingFont" || id === "textSize")
+        this.run(async () => {
+          await api.setPreference(id, value);
+          this.applyReading();
         });
       if (id === "move")
         this.run(() =>
@@ -163,27 +159,6 @@ export class Journal {
         this.run(async () =>
           this.insert ? this.choose(await api.upload(file)) : openCropper(this, file),
         );
-      }
-      if (["importDir", "importFiles"].includes(id) && files.length)
-        this.run(() =>
-          this.loadFiles(
-            [...files].map((file) => ({
-              file,
-              path: file.webkitRelativePath || file.name,
-            })),
-          ),
-        );
-      if (id === "hidden") {
-        this.imp.hidden = event.target.checked;
-        this.readPlan();
-        this.showImport();
-      }
-      if (name?.startsWith("target:")) {
-        this.readPlan();
-        const row = event.target.closest("tr");
-        row.classList.toggle("off", value === "skip");
-        row.querySelector('input[name^="folder:"]').disabled = value === "skip";
-        this.$("#importSummary").innerHTML = this.planSummary();
       }
     });
     this.win.addEventListener("keydown", (event) => {
@@ -243,11 +218,10 @@ export class Journal {
     });
     this.win.addEventListener("dragend", () => this.endDrag());
     this.win.addEventListener("dragover", (event) => {
-      const target = event.target.closest?.(this.dragging ? "[data-drop]" : ".dropzone");
-      if (!target || (!this.dragging && !event.dataTransfer.types.includes("Files")))
-        return;
+      const target = this.dragging && event.target.closest?.("[data-drop]");
+      if (!target) return;
       event.preventDefault();
-      event.dataTransfer.dropEffect = this.dragging ? "move" : "copy";
+      event.dataTransfer.dropEffect = "move";
       this.root.querySelectorAll(".over").forEach((n) => n !== target && n.classList.remove("over"));
       target.classList.add("over");
     });
@@ -257,16 +231,11 @@ export class Journal {
     });
     this.win.addEventListener("drop", (event) => {
       const id = this.dragging;
-      const target = event.target.closest?.(id ? "[data-drop]" : ".dropzone");
+      const target = id && event.target.closest?.("[data-drop]");
       this.endDrag();
       if (!target) return;
       event.preventDefault();
-      if (id)
-        this.run(() => this.save({ op: "move", ids: [id], folder: target.dataset.drop }));
-      else {
-        const files = dropped(event.dataTransfer);
-        this.run(async () => this.loadFiles(await files));
-      }
+      this.run(() => this.save({ op: "move", ids: [id], folder: target.dataset.drop }));
     });
     // Foundry listens on the window. Shadow DOM retargets input events to the host.
     window.addEventListener(
@@ -420,7 +389,8 @@ export class Journal {
     return e ? { act: "detail", id: e.id } : null;
   };
   open() {
-    if (!this.win.open) {
+    // Not while Foundry's file browser has the screen.
+    if (!this.win.open && !this.away) {
       this.draw();
       this.win.showModal();
     }
@@ -455,16 +425,24 @@ export class Journal {
       .find((n) => n.offsetWidth)
       ?.focus({ preventScroll: true });
   }
-  toast(text, path = "") {
+  // An achievement toast passes its picture, possibly "", and shows its seal.
+  toast(text, path = null) {
     const node = document.createElement("div");
     const [lead, ...rest] = String(text).split("\n");
     node.innerHTML =
-      picture(path, this.api.route) +
+      (path === null ? "" : seal(path, this.api.route)) +
       `<span>${rest.length ? `<small>${esc(lead)}</small><b>${esc(rest.join(" "))}</b>` : esc(lead)}</span>`;
     this.root.querySelectorAll(".alerts")[this.win.open ? 0 : 1].append(node);
-    setTimeout(() => node.remove(), path ? 6500 : 3500);
+    setTimeout(() => node.remove(), path === null ? 3500 : 6500);
+  }
+  // Reading preferences live on the host, so the stylesheet applies them without a redraw.
+  applyReading() {
+    const host = this.root.host;
+    host.dataset.readingFont = this.api.preference("readingFont");
+    host.dataset.textSize = this.api.preference("textSize");
   }
   refresh() {
+    this.applyReading();
     const seen = new Set(this.read("seen"));
     for (const e of this.api.entries()) {
       if (e.kind !== "achievement") continue;
@@ -473,7 +451,7 @@ export class Journal {
       if (!mine) seen.delete(e.id);
       if (!mine || seen.has(e.id)) continue;
       seen.add(e.id);
-      this.toast(this.t("unlocked") + "\n" + e.title, e.image);
+      this.toast(this.t("unlocked") + "\n" + e.title, e.image ?? "");
     }
     this.store("seen", [...seen]);
     if (!this.win.open) return;
@@ -501,7 +479,10 @@ export class Journal {
       await fn();
     } catch (err) {
       console.warn(ID, err);
-      const message = this.t(err.message) || this.t("failed");
+      // A host's own reason, such as why it refused an upload, follows the message.
+      const message =
+        (this.tk(err.message) || this.t("failed")) +
+        (err.detail ? " (" + String(err.detail).slice(0, 300) + ")" : "");
       const sheet =
         this.$("#cropper .sheet") || this.$("#picker .sheet") || this.$("#panel .sheet");
       if (sheet) {
@@ -553,11 +534,10 @@ export class Journal {
     <div class="heading">
      ${kind === "achievement" ? "" : `<p class="eyebrow">${esc(t(sectionOf(kind)))}${folder ? ` <span aria-hidden="true">/</span> ${esc(t(plural(kind)))}` : ""}</p>`}
      <div class="title-row"><h1>${esc(folder ? folder.name : t(plural(kind)))}</h1><span class="count">${count && !folder ? count : ""}</span>
-      ${folder && mayFolder(api.user, folder) ? btn("renameFolder", t("renameFolder"), "pencil", "ghost small", folder.id) + btn("removeFolder", t("removeFolder"), "trash-2", "ghost small danger", folder.id) : ""}</div>
+      ${folder && mayFolder(api.user, folder) ? btn("renameFolder", this.tk("renameFolder"), "pencil", "ghost small", folder.id) + btn("removeFolder", this.tk("removeFolder"), "trash-2", "ghost small danger", folder.id) : ""}</div>
      <p class="lede">${esc(t("about" + kind + (api.user.isGM && kind === "achievement" ? "GM" : "")))}</p>
     </div>
     <div class="row end top-actions">
-     ${api.user.isGM ? btn("import", t("import"), "folder-input", "ghost") : ""}
      ${btn("settings", t("settings"), "settings", "square")}${btn("close", t("close"), "x", "square")}
     </div>
    </header>
@@ -596,14 +576,14 @@ export class Journal {
     const folders = this.folders();
     const ofKind = api.entries().filter((e) => e.kind === kind);
     const unfiled = ofKind.filter((e) => !this.folderOf(e)).length;
-    const name = t("foldersOf").replace("{kind}", t(plural(kind)));
+    const name = this.tk("foldersOf").replace("{kind}", t(plural(kind)));
     const row = (id, label, glyph, n, drop) =>
       `<button type="button" class="folder ${this.folder === id ? "selected" : ""}" data-act="folder" data-id="${esc(id)}" ${this.folder === id ? 'aria-current="true"' : ""} ${drop === undefined ? "" : `data-drop="${esc(drop)}"`}>${icon(glyph)}<span>${esc(label)}</span><small>${n || ""}</small></button>`;
     return `<div class="tree ${style}" role="group" aria-label="${esc(name)}">
    ${style === "strip" ? `<p class="group" aria-hidden="true">${esc(name)}</p>${row("all", t("everything"), "library", ofKind.length)}` : ""}
    ${folders.map((f) => row(f.id, f.name, this.folder === f.id ? "folder-open" : "folder", ofKind.filter((e) => this.folderOf(e) === f.id).length, f.id)).join("")}
-   ${folders.length ? row("none", t("unfiled"), "folder", unfiled, "") : ""}
-   ${mayCreate(api.user, kind) ? `<button type="button" class="folder add" data-act="newFolder" data-id="">${icon("folder-plus")}<span>${esc(t("newFolder"))}</span></button>` : ""}
+   ${folders.length ? row("none", this.tk("unfiled"), "folder", unfiled, "") : ""}
+   ${mayCreate(api.user, kind) ? `<button type="button" class="folder add" data-act="newFolder" data-id="">${icon("folder-plus")}<span>${esc(this.tk("newFolder"))}</span></button>` : ""}
   </div>`;
   }
   roster() {
@@ -674,7 +654,7 @@ export class Journal {
       if (
         q &&
         !norm(
-          [e.title, ...fields[kind].map((f) => plain(e[f])), this.name(e.author)].join(" "),
+          [e.title, ...fields[kind].map((f) => plain(e[f])), e.deities, this.name(e.author)].join(" "),
         ).includes(q)
       )
         return false;
@@ -701,7 +681,31 @@ export class Journal {
           : kind === "theory"
             ? "ledgers"
             : "docs");
-    list.innerHTML = shown.length ? shown.map((e) => this.card(e)).join("") : this.empty(all);
+    // Across all gods and entities, each pantheon gathers its own; those in none come last.
+    const grouped = kind === "pantheon" && this.folder === "all" && shown.length && this.folders().length;
+    if (grouped) list.className = "list pantheons";
+    list.innerHTML = !shown.length
+      ? this.empty(all)
+      : grouped
+        ? this.pantheons(shown)
+        : shown.map((e) => this.card(e)).join("");
+  }
+  pantheons(shown) {
+    const groups = [
+      ...this.folders().map((f) => ({ id: f.id, name: f.name })),
+      { id: "", name: this.tk("unfiled") },
+    ];
+    return groups
+      .map((g) => {
+        const members = shown.filter((e) => this.folderOf(e) === g.id);
+        return members.length
+          ? `<section class="pantheon-group ${g.id ? "" : "unfiled"}" aria-labelledby="pantheon-${esc(g.id || "none")}">
+   <header class="pantheon-head"><h2 id="pantheon-${esc(g.id || "none")}">${icon(g.id ? "sun" : "folder")}<span>${esc(g.name)}</span></h2><small>${members.length}</small></header>
+   <div class="gallery pantheon">${members.map((e) => this.card(e)).join("")}</div>
+  </section>`
+          : "";
+      })
+      .join("");
   }
   empty(all) {
     const { kind, api, t } = this;
@@ -710,13 +714,13 @@ export class Journal {
     const filtered = all.length > 0;
     const inFolder = filed.includes(kind) && this.folder !== "all" && !this.query && !this.favorites;
     return `<div class="empty">
-  ${starter ? `<div class="sample">${[2, 1, 3].map((i) => picture(relic(i), api.route)).join("")}</div>` : `<span class="glyph">${icon(inFolder ? "folder-open" : glyphs[kind])}</span>`}
-  <h2>${esc(t(inFolder ? "emptyFolder" : filtered ? "empty" : "none"))}</h2>
+  <span class="glyph">${icon(inFolder ? "folder-open" : glyphs[kind])}</span>
+  <h2>${esc(inFolder ? this.tk("emptyFolder") : t(filtered ? "empty" : "none"))}</h2>
   <p>${esc(
     starter
       ? t("starterHint")
       : inFolder
-        ? t("emptyFolderHint")
+        ? this.tk("emptyFolderHint")
         : filtered
           ? t("emptyHint")
           : can
@@ -731,7 +735,7 @@ export class Journal {
         : can && !filtered
           ? btn("new", t("new" + kind), "plus", "primary")
           : ""
-  }${api.user.isGM && !filtered && kind !== "achievement" ? btn("import", t("importFrom"), "folder-input", "") : ""}</div></div>`;
+  }</div></div>`;
   }
   card(e) {
     if (e.kind === "achievement") return this.medal(e);
@@ -757,11 +761,16 @@ export class Journal {
     return `<article class="figure ${e.dead ? "dead" : ""}" ${this.drag(e)}>
    <button type="button" class="hit" data-act="detail" data-id="${esc(e.id)}">
     ${frame(e.image, e.title, api.route, "cover")}
-    <span class="caption"><h2>${esc(e.title)}</h2>${sub ? `<span class="sub">${esc(sub)}</span>` : ""}</span>
+    <span class="caption"><h2>${esc(e.title)}</h2>${e.kind === "pantheon" ? this.divine(e) : sub ? `<span class="sub">${esc(sub)}</span>` : ""}</span>
     ${e.kind === "npc" ? `<span class="mood ${e.relation}">${esc(t(e.relation))}</span>` : ""}
     ${e.dead ? `<span class="died" title="${esc(t("dead"))}">${icon("skull")}</span>` : ""}
    </button>${this.ribbon(e)}
   </article>`;
+  }
+  // A god or entity's card: its epithet, then its domains in one compact line.
+  divine(e) {
+    const domains = domainsOf(e.domains);
+    return `${e.epithet ? `<span class="epithet">${esc(e.epithet)}</span>` : ""}${domains.length ? `<span class="domains">${domains.map((d) => `<span>${esc(d)}</span>`).join("")}</span>` : ""}`;
   }
   ledger(e) {
     const { t } = this;
@@ -793,7 +802,7 @@ export class Journal {
     const players = this.players;
     return `<article class="medal ${won ? "won" : ""}" data-entry="${esc(e.id)}">
    <button type="button" class="hit" data-act="detail" data-id="${esc(e.id)}">
-    <span class="seal">${picture(e.image, api.route)}</span>
+    ${seal(e.image, api.route)}
     <span class="copy"><h2>${esc(e.title)}</h2><p>${esc(e.subtitle)}</p></span>
    </button>${this.ribbon(e)}
    <div class="holders">
@@ -874,7 +883,7 @@ export class Journal {
     return `<button type="button" class="vote ${style} ${on ? "selected" : ""}" data-act="vote" data-id="${esc(e.id)}" aria-pressed="${on}" aria-label="${esc(label)}" title="${esc(label)}">${icon("chevron-up")}<b>${e.votes.length}</b></button>`;
   }
 
-  panel(mode, title, html, e, cls = "", head = "") {
+  panel(mode, title, html, e, cls = "", head = "", sub = "") {
     this.mode = mode;
     this.dirty = false;
     this.active = e?.id;
@@ -884,16 +893,15 @@ export class Journal {
     panel.hidden = false;
     const backTo = mode === "detail" && this.trail.length ? this.entry(this.trail.at(-1)) : null;
     panel.innerHTML = `<section role="dialog" aria-modal="true" aria-label="${esc(title)}" class="sheet ${cls}">
-   <div class="sheet-head">${backTo ? btn("close", this.t("backTo") + " " + backTo.title, "arrow-left", "square") : ""}<h2>${esc(title)}</h2><div class="row end">${head}${btn("close", this.t("close"), "x", "square")}</div></div>
+   <div class="sheet-head">${backTo ? btn("close", this.t("backTo") + " " + backTo.title, "arrow-left", "square") : ""}${sub ? `<div class="titles"><h2>${esc(title)}</h2><p class="epithet">${esc(sub)}</p></div>` : `<h2>${esc(title)}</h2>`}<div class="row end">${head}${btn("close", this.t("close"), "x", "square")}</div></div>
    <div class="sheet-body">${html}</div></section>`;
     (
-      (mode === "import" ? panel.querySelector(".sheet-body button") : null) ||
       panel.querySelector(".sheet-body input:not([type=hidden]):not([type=file]):enabled") ||
       panel.querySelector(".sheet-head button")
     )?.focus({ preventScroll: true });
   }
-  actions(name = "save", label = "") {
-    return `<div class="row end actions">${btn("close", this.t("cancel"), "", "ghost")}<button class="primary" type="submit">${esc(label || this.t(name))}</button></div>`;
+  actions(name = "save") {
+    return `<div class="row end actions">${btn("close", this.t("cancel"), "", "ghost")}<button class="primary" type="submit">${esc(this.t(name))}</button></div>`;
   }
   edit(e) {
     const { t, api } = this;
@@ -904,12 +912,20 @@ export class Journal {
           selected: ["all", "none"].includes(this.folder) ? "" : this.folder,
         })
       : null;
-    const authors =
-      api.user.isGM && e ? api.users().filter((u) => u.role >= 1) : null;
+    // GMs choose the author, new or existing: they and the author are who may edit it.
+    const authors = api.user.isGM
+      ? Object.assign(
+          api.users().filter((u) => mayAuthor(u, kind)),
+          { selected: e?.author ?? api.user.id },
+        )
+      : null;
+    // An author whose account is gone stays chosen until the GM picks someone else.
+    if (authors && !authors.some((u) => u.id === authors.selected))
+      authors.push({ id: authors.selected, name: this.name(authors.selected) });
     this.panel(
       "edit",
       e ? t("editing") + " " + e.title : t("new" + kind),
-      `<form class="editor">${form(kind, e, t, api.route, folders, authors)}${this.actions()}</form>`,
+      `<form class="editor">${form(kind, e, (key) => this.tk(key, kind), api.route, folders, authors)}${this.actions()}</form>`,
       e,
       "wide",
     );
@@ -920,8 +936,10 @@ export class Journal {
     this.editFolder = folder;
     this.panel(
       "folder",
-      folder ? t("renameFolder") : t("newFolder") + " · " + t(plural(this.kind)),
-      `<form><label class="field">${esc(t("folderName"))}<input name="name" required maxlength="60" value="${esc(folder?.name)}" autocomplete="off"></label>${this.actions(folder ? "save" : "create")}</form>`,
+      folder
+        ? this.tk("renameFolder")
+        : t("newFolder:" + this.kind) || t("newFolder") + " · " + t(plural(this.kind)),
+      `<form><label class="field">${esc(this.tk("folderName"))}<input name="name" required maxlength="60" value="${esc(folder?.name)}" autocomplete="off"></label>${this.actions(folder ? "save" : "create")}</form>`,
       null,
       "narrow",
     );
@@ -940,20 +958,30 @@ export class Journal {
     const byline = `<p class="byline">${esc(t("recorded"))} ${esc(this.name(e.author))} · <time>${this.date(e.created)}</time>${e.body ? " · " + esc(t("minutes").replace("{n}", minutes(e.body))) : ""}</p>`;
     const move =
       filed.includes(e.kind) && mayEdit(user, e)
-        ? `<div class="field inline move"><span>${esc(t("folder"))}</span>${menu({
+        ? `<div class="field inline move"><span>${esc(this.tk("folder", e.kind))}</span>${menu({
             id: "move",
-            label: t("folder"),
+            label: this.tk("folder", e.kind),
             value: this.folderOf(e),
             items: [
-              { value: "", label: t("unfiled"), icon: "folder" },
+              { value: "", label: this.tk("unfiled", e.kind), icon: "folder" },
               ...this.folders(e.kind).map((f) => ({ value: f.id, label: f.name, icon: "folder" })),
             ],
           })}</div>`
         : "";
+    // Everyone who may not change a prelude is told who may.
+    const owner = api.users().find((u) => u.id === e.author);
+    const locked =
+      e.kind === "prelude" && !can
+        ? `<p class="locked">${icon("lock")}<span>${esc(
+            owner && !owner.isGM && mayEdit(owner, e)
+              ? t("readOnly").replace("{author}", owner.name)
+              : t("readOnlyGM"),
+          )}</span></p>`
+        : "";
     let html, cls;
     if (e.kind === "achievement") {
       cls = "trophy";
-      html = `<div class="trophy-head"><span class="seal big">${picture(e.image, api.route)}</span><p class="lede">${esc(e.subtitle)}</p></div>
+      html = `<div class="trophy-head">${seal(e.image, api.route, "big")}<p class="lede">${esc(e.subtitle)}</p></div>
    <h3>${esc(t("holders"))}</h3>
    <div class="faces large" role="group" aria-label="${esc(t("holders"))}" data-entry="${esc(e.id)}">${this.players.map((u) => this.face(u, e, user.isGM)).join("") || `<small>${esc(t("noPlayers"))}</small>`}</div>
    ${user.isGM && this.players.length ? `<small class="hint">${esc(t("toggleHint"))}</small>` : ""}
@@ -961,10 +989,22 @@ export class Journal {
    ${byline}`;
     } else if (sections.entities.includes(e.kind)) {
       cls = "dossier-sheet";
-      const facts = fields[e.kind]
-        .filter((f) => f !== "notes" && e[f])
+      // A god's epithet and domains sit under its name; text from the retired
+      // "deities" field stays in view until the entry is edited.
+      const shown = fields[e.kind].filter(
+        (f) => f !== "notes" && !(e.kind === "pantheon" && ["epithet", "domains"].includes(f)),
+      );
+      const facts = [...shown, ...(e.kind === "pantheon" ? ["deities"] : [])]
+        .filter((f) => typeof e[f] === "string" && e[f].trim())
         .map((f) => `<div><dt>${esc(t(f))}</dt><dd>${esc(e[f])}</dd></div>`)
         .join("");
+      // Those who may move the entry see its pantheon in the menu beside the picture.
+      const pantheon = !move && this.api.folders().find((f) => f.id === this.folderOf(e));
+      const domains = e.kind === "pantheon" ? domainsOf(e.domains) : [];
+      const divine =
+        pantheon || domains.length
+          ? `<div class="divine">${pantheon ? `<p class="of">${icon("sun")}<span>${esc(this.tk("folder", e.kind))}</span><b>${esc(pantheon.name)}</b></p>` : ""}${domains.length ? `<ul class="line" aria-label="${esc(t("domains"))}">${domains.map((d) => `<li class="tag">${esc(d)}</li>`).join("")}</ul>` : ""}</div>`
+          : "";
       html = `<div class="dossier ${e.kind}">
     <aside>
      ${e.image ? `<button type="button" class="zoom" data-act="zoom" data-id="${esc(e.image)}" aria-label="${esc(t("enlarge"))}">${frame(e.image, e.title, api.route, "portrait " + e.kind)}</button>` : frame("", e.title, api.route, "portrait " + e.kind)}
@@ -972,12 +1012,12 @@ export class Journal {
      ${facts ? `<dl class="facts">${facts}</dl>` : ""}
      ${move}
     </aside>
-    <div class="reading">${e.notes ? `<div class="prose">${prose(e.notes, api.route, this.resolve)}</div>` : `<p class="muted">${esc(t("noNotes"))}</p>`}${byline}</div>
+    <div class="reading">${e.kind === "pantheon" ? divine : ""}${e.notes ? `<div class="prose">${prose(e.notes, api.route, this.resolve)}</div>` : `<p class="muted">${esc(t("noNotes"))}</p>`}${byline}</div>
    </div>`;
     } else {
       cls = "reading-sheet";
       html = `<article class="reading">
-    ${byline}
+    ${byline}${locked}
     ${e.kind === "theory" ? `<div class="row">${tags(e, t)}</div>` : ""}
     ${e.kind === "theory" && heats.includes(e.heat) ? `<p class="heat-note ${e.heat}">${icon(heatGlyphs[e.heat])}<b>${esc(t(e.heat))}</b><span>${esc(t(e.heat + "Hint"))}</span></p>` : ""}
     <div class="prose">${prose(e.body, api.route, this.resolve)}</div>
@@ -1001,7 +1041,7 @@ export class Journal {
        : ""
    }`;
     }
-    this.panel("detail", e.title, html, e, "wide " + cls, head);
+    this.panel("detail", e.title, html, e, "wide " + cls, head, e.kind === "pantheon" ? e.epithet : "");
     this.$(".sheet-body").scrollTop = scroll;
     if (focus) this.$("#comment")?.focus({ preventScroll: true });
     this.dirty = Boolean(text);
@@ -1021,7 +1061,26 @@ export class Journal {
           { value: "pt-BR", label: "Português (Brasil)" },
         ],
       })}</div>
-   ${api.user.isGM ? `<div class="stack"><p class="group">${esc(t("gmTools"))}</p>${btn("import", t("importFrom"), "folder-input")}${btn("export", t("export"), "download")}<small>${esc(t("exportHint"))}</small></div>` : ""}`,
+   <div class="field"><span>${esc(t("readingFont"))}</span>${menu({
+        id: "readingFont",
+        label: t("readingFont"),
+        value: api.preference("readingFont"),
+        items: [
+          { value: "serif", label: t("fontSerif") },
+          { value: "sans", label: t("fontSans") },
+        ],
+      })}</div>
+   <div class="field"><span>${esc(t("textSize"))}</span>${menu({
+        id: "textSize",
+        label: t("textSize"),
+        value: api.preference("textSize"),
+        items: [
+          { value: "normal", label: t("sizeNormal") },
+          { value: "large", label: t("sizeLarge") },
+          { value: "xlarge", label: t("sizeXlarge") },
+        ],
+      })}</div>
+   ${api.user.isGM ? `<div class="stack"><p class="group">${esc(t("gmTools"))}</p>${btn("export", t("export"), "download")}<small>${esc(t("exportHint"))}</small></div>` : ""}`,
       null,
       "narrow",
     );
@@ -1041,26 +1100,25 @@ export class Journal {
     <input type="file" id="file" hidden accept="image/png,image/jpeg,image/gif,image/webp,image/avif"></div>
     ${upload && browse ? "" : `<small>${upload ? "" : esc(t("uploadAccess"))} ${browse ? "" : esc(t("browseAccess"))}</small>`}
     ${insert ? `<label class="field">${esc(t("caption"))}<input id="caption" maxlength="160"></label>` : ""}
-    <form class="row path"><label class="field">${esc(t(api.user.role >= 2 ? "localOrWeb" : "local"))}<input name="path" placeholder="${api.user.role >= 2 ? "icons/… · https://…" : "icons/…"}" maxlength="512" required autocomplete="off"></label><button type="submit">${esc(t("use"))}</button></form>
-    <p class="group">${esc(t("relics"))}</p>
-    <div class="swatches">${swatches(api.route, t)}</div>
-    <div id="browser"></div></div></section>`;
+    <form class="row path"><label class="field">${esc(t(api.user.role >= 2 ? "localOrWeb" : "local"))}<input name="path" placeholder="${api.user.role >= 2 ? "icons/… · https://…" : "icons/…"}" maxlength="512" required autocomplete="off"></label><button type="submit">${esc(t("use"))}</button></form></div></section>`;
     picker.querySelector(".sheet-body button").focus();
   }
-  async browse(folder) {
-    const { t, api } = this;
-    let data;
+  // Existing files are chosen in Foundry's own file browser, which each host adapts to its
+  // storage. The journal steps aside while it is open and comes back with the form as it was.
+  async browse() {
+    const current = this.insert ? "" : (this.$("#panel [name=image]")?.value ?? "");
+    const focus = this.root.activeElement;
+    this.away = true;
+    this.win.close();
+    let path;
     try {
-      data = await api.browse(folder);
-    } catch {
-      throw Error("noBrowse");
+      path = await this.api.pick(webImage(current) ? "" : current);
+    } finally {
+      this.away = false;
+      this.win.showModal();
+      if (focus?.isConnected) focus.focus({ preventScroll: true });
     }
-    const parent = folder.split("/").slice(0, -1).join("/");
-    this.$("#browser").innerHTML = `<p class="group">${esc(folder || "/")}</p><div class="row tools">
-   ${folder ? btn("browse", t("back"), "arrow-left", "", parent) : ""}
-   ${data.dirs.map((path) => btn("browse", decodeURIComponent(path.split("/").pop()), "folder", "", "" + path)).join("")}</div>
-   <div class="files">${data.files.map((path) => `<button class="swatch" type="button" data-act="relic" data-id="${esc(path)}" title="${esc(path)}">${picture(path, api.route)}</button>`).join("")}</div>`;
-    this.$("#browser").scrollIntoView({ block: "nearest" });
+    if (path) this.choose(path);
   }
   hidePicker() {
     this.$("#picker").hidden = true;
@@ -1080,10 +1138,16 @@ export class Journal {
     this.$("#panel .zoom")?.focus({ preventScroll: true });
   }
   choose(path) {
-    // GMs and trusted players may also use a web image; the GM's check enforces the same rule.
-    const web = remoteImage(path);
-    if (path !== "" && !validImage(path) && !(web && this.api.user.role >= 2))
-      throw Error(web ? "remote" : "invalid");
+    // GMs and trusted players may also type a web address; players only one on the world's own
+    // storage. Addresses the host's upload or file browser returned are the GM's to check.
+    if (path !== "" && !safeImage(path)) throw Error("invalid");
+    if (
+      webImage(path) &&
+      this.api.user.role < 2 &&
+      !this.api.hosted(path) &&
+      !this.api.hosts().includes(originOf(path))
+    )
+      throw Error("remote");
     const caption = this.$("#caption")?.value.replaceAll("]", "");
     if (!this.$("#picker").hidden) this.hidePicker();
     if (this.insert) {
@@ -1099,176 +1163,17 @@ export class Journal {
       this.$("[name=image]").value = path;
       this.$("#current").innerHTML =
         this.editKind === "achievement"
-          ? picture(path, this.api.route)
+          ? seal(path, this.api.route, "big")
           : frame(path, this.$("[name=title]").value, this.api.route);
       cropButton(this);
     }
     this.dirty = true;
   }
 
-  // Import: Foundry journal exports or this world's journals, mapped to kinds and folders.
-  // Foundry pages already brought in, including map pages merged into a place.
-  imported() {
-    return new Set(this.api.entries().flatMap((e) => [e.source, ...(e.also ?? [])]).filter(Boolean));
-  }
-  importer() {
-    this.imp = { rows: [], problems: [], hidden: false, origin: "", result: null };
-    this.showImport();
-  }
-  showImport() {
-    const { t } = this,
-      imp = this.imp;
-    const sources = this.imported();
-    let html;
-    if (imp.result) {
-      const r = imp.result;
-      html = `<div class="import done"><p class="lede">${esc(t("imported").replace("{n}", r.count))}</p>
-    <ul class="tally-list">${Object.entries(r.kinds).map(([k, n]) => `<li><button type="button" class="link" data-act="goto" data-id="${k}">${icon(glyphs[k])}${esc(t(plural(k)))}</button><b>${n}</b></li>`).join("")}</ul>
-    ${this.importNotes(r.notes)}
-    <div class="row end actions">${btn("close", t("done"), "", "primary")}</div></div>`;
-    } else {
-      const rows = imp.rows;
-      const groups = Map.groupBy(rows, (r) => r.journal.path.join(" / "));
-      html = `<div class="import">
-    <p class="lede">${esc(t("importLede"))}</p>
-    <div class="sources">
-     ${btn("pickDir", t("pickDir"), "folder-open", rows.length ? "" : "primary")}
-     ${btn("pickFiles", t("pickFiles"), "file-json")}
-     ${btn("pickWorld", t("pickWorld"), "library")}
-     <input type="file" id="importDir" webkitdirectory multiple hidden>
-     <input type="file" id="importFiles" accept=".json,application/json" multiple hidden>
-    </div>
-    ${rows.length ? "" : `<div class="dropzone">${icon("folder-input")}<span>${esc(t("dropHere"))}</span><small>${esc(t("dropHint"))}</small></div>`}
-    ${imp.problems.length ? `<p class="warn">${icon("triangle-alert")} ${esc(t("notJournals").replace("{n}", imp.problems.length))}</p>` : ""}
-    ${
-      rows.length
-        ? `<form class="plan">
-     <p class="found">${esc(t("found").replace("{j}", rows.length).replace("{p}", rows.reduce((n, r) => n + r.journal.data.pages.length, 0)))}${imp.origin ? ` · <b>${esc(imp.origin)}</b>` : ""}</p>
-     <table><thead><tr><th>${esc(t("journal"))}</th><th class="num">${esc(t("pages"))}</th><th>${esc(t("importAs"))}</th><th>${esc(t("folder"))}</th></tr></thead>
-     <tbody>${[...groups]
-       .map(
-         ([path, list]) =>
-           `${path ? `<tr class="path"><th colspan="4">${icon("folder")} ${esc(path)}</th></tr>` : ""}${list
-             .map((r) => {
-               const i = rows.indexOf(r);
-               const s = survey(r.journal, sources, imp.hidden);
-               const off = r.kind === "skip";
-               return `<tr class="${off ? "off" : ""}"><td><b>${esc(r.journal.name)}</b>${s.already ? `<small>${esc(t("already").replace("{n}", s.already))}</small>` : ""}${s.hidden && !imp.hidden ? `<small>${esc(t("hiddenPages").replace("{n}", s.hidden))}</small>` : ""}</td>
-            <td class="num">${s.count}</td>
-            <td>${menu({
-              name: "target:" + i,
-              label: `${t("importAs")}: ${r.journal.name}`,
-              value: r.kind,
-              cls: "wide",
-              items: targets.map((k) => ({
-                value: k,
-                label: k === "skip" ? t("skip") : t(plural(k)),
-                icon: k === "skip" ? "ban" : glyphs[k],
-                tone: k === "skip" ? "skip" : "",
-              })),
-            })}</td>
-            <td><input name="folder:${i}" value="${esc(r.folder)}" maxlength="60" placeholder="${esc(t("unfiled"))}" aria-label="${esc(t("folder"))}: ${esc(r.journal.name)}" ${off ? "disabled" : ""}></td></tr>`;
-             })
-             .join("")}`,
-       )
-       .join("")}</tbody></table>
-     <label class="check"><input type="checkbox" id="hidden" ${imp.hidden ? "checked" : ""}>${esc(t("includeHidden"))}</label>
-     <p class="summary" id="importSummary">${this.planSummary()}</p>
-     ${this.actions("", t("importNow"))}
-    </form>`
-        : ""
-    }</div>`;
-    }
-    this.panel("import", t("importTitle"), html, null, "wide import-sheet");
-  }
-  readPlan() {
-    const form = this.$("#panel form.plan");
-    if (!form) return;
-    const data = new FormData(form);
-    this.imp.rows.forEach((r, i) => {
-      r.kind = data.get("target:" + i) ?? r.kind;
-      if (data.has("folder:" + i)) r.folder = data.get("folder:" + i);
-    });
-  }
-  planSummary() {
-    const { t } = this;
-    const sources = this.imported();
-    const counts = {};
-    for (const r of this.imp.rows)
-      if (r.kind !== "skip")
-        counts[r.kind] = (counts[r.kind] ?? 0) + survey(r.journal, sources, this.imp.hidden).count;
-    const parts = Object.entries(counts)
-      .filter(([, n]) => n)
-      .map(([k, n]) => `<b>${n}</b> ${esc(t(plural(k)))}`);
-    return parts.length ? esc(t("willCreate")) + " " + parts.join(", ") : esc(t("nothingSelected"));
-  }
-  importNotes(n) {
-    const { t } = this;
-    const lines = [
-      n.already && t("noteAlready").replace("{n}", n.already),
-      n.hidden && t("noteHidden").replace("{n}", n.hidden),
-      n.skipped && t("noteSkipped").replace("{n}", n.skipped),
-      n.truncated && t("noteTruncated").replace("{n}", n.truncated),
-      n.dropped.length && t("noteDropped").replace("{n}", n.dropped.length),
-    ].filter(Boolean);
-    return lines.length
-      ? `<ul class="notes">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>${n.dropped.length ? `<details><summary>${esc(t("droppedList"))}</summary><ul class="paths">${n.dropped.slice(0, 50).map((p) => `<li>${esc(p)}</li>`).join("")}</ul></details>` : ""}`
-      : "";
-  }
-  async loadFiles(items) {
-    const { journals, problems } = await readFiles(items);
-    this.imp.problems = problems;
-    const root = items.find((x) => x.path.includes("/"))?.path.split("/")[0] ?? "";
-    this.loadJournals(journals, root);
-  }
-  loadJournals(journals, origin) {
-    if (!journals.length) {
-      this.showImport();
-      throw Error("noJournals");
-    }
-    const collate = (a, b) => a.localeCompare(b, this.api.locale(), { numeric: true });
-    this.imp.origin = origin;
-    this.imp.rows = journals
-      .map((journal) => ({ journal, kind: guess(journal.name), folder: defaultFolder(journal.name) }))
-      .sort(
-        (a, b) =>
-          collate(a.journal.path.join("/"), b.journal.path.join("/")) ||
-          collate(a.journal.name, b.journal.name),
-      );
-    this.showImport();
-  }
-  async runImport() {
-    const { t, api } = this;
-    this.readPlan();
-    const sources = this.imported();
-    const request = build(
-      this.imp.rows
-        .filter((r) => r.kind !== "skip")
-        .map((r) => ({ journal: r.journal, kind: r.kind, folder: r.folder.trim() })),
-      sources,
-      { hidden: this.imp.hidden, markers: t("pointsOfInterest") },
-    );
-    if (!request.data.length) throw Error("nothingToImport");
-    const parts = chunks(request);
-    this.saving = true;
-    for (const [i, part] of parts.entries()) {
-      this.$("#pending").textContent = t("importing")
-        .replace("{i}", i + 1)
-        .replace("{n}", parts.length);
-      await api.send(part);
-    }
-    const kinds = {};
-    for (const x of request.data) kinds[x.kind] = (kinds[x.kind] ?? 0) + 1;
-    this.imp.result = { count: request.data.length, kinds, notes: request.notes };
-    this.showImport();
-    this.draw();
-  }
-
   async submit(form) {
     const data = new FormData(form);
     if (form.closest("#picker")) return this.choose(data.get("path"));
     const id = this.active;
-    if (this.mode === "import") return this.runImport();
     if (this.mode === "folder") {
       const folder = this.editFolder;
       await this.save(
@@ -1312,20 +1217,6 @@ export class Journal {
         return this.back();
       case "settings":
         return this.settings();
-      case "import":
-        return this.importer();
-      case "pickDir":
-        return this.$("#importDir").click();
-      case "pickFiles":
-        return this.$("#importFiles").click();
-      case "pickWorld":
-        this.imp.problems = [];
-        return this.loadJournals(api.journals(), t("thisWorld"));
-      case "goto":
-        this.kind = id;
-        this.reset();
-        this.clear();
-        return;
       case "kind":
         this.$("#page").scrollTop = 0;
         // The selected kind's own entry in the index means "all its folders".
@@ -1344,7 +1235,7 @@ export class Journal {
       case "renameFolder":
         return this.folderForm(api.folders().find((f) => f.id === id));
       case "removeFolder":
-        if (window.confirm(t("removeFolderSure"))) {
+        if (window.confirm(this.tk("removeFolderSure"))) {
           await this.save({ op: "removeFolder", id });
           this.folder = "all";
         }
@@ -1372,13 +1263,18 @@ export class Journal {
       case "starter":
         return this.save({
           op: "starter",
-          data: templates(api.locale()).map(([title, subtitle], i) => ({
+          data: templates(api.locale()).map(([title, subtitle]) => ({
             title,
             subtitle,
-            image: relic(i),
           })),
         });
       case "edit":
+        if (!e) throw Error("missing");
+        // A page drawn before the author changed may still show the button.
+        if (!mayEdit(api.user, e)) {
+          this.detail(e);
+          throw Error("forbidden");
+        }
         return this.edit(e);
       case "detail":
         return e && this.detail(e, true);
@@ -1406,8 +1302,6 @@ export class Journal {
         return;
       case "zoom":
         return this.zoom(id);
-      case "relic":
-        return this.choose(id);
       case "noImage":
         this.insert = false;
         return this.choose("");
@@ -1417,7 +1311,7 @@ export class Journal {
       case "upload":
         return this.$("#file").click();
       case "browse":
-        return this.browse(id);
+        return this.browse();
       case "bold":
       case "italic":
       case "heading":

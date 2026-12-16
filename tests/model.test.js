@@ -17,20 +17,29 @@ import {
   heats,
   mayCreate,
   mayEdit,
+  mayAuthor,
   mayFolder,
-  relic,
+  oldRelic,
   validImage,
   remoteImage,
   anyImage,
+  carry,
+  safeImage,
+  webImage,
+  originOf,
 } from "../scripts/model.js";
 import {
   prose,
+  picture,
   escape,
   initials,
   plain,
   firstImage,
   minutes,
   plural,
+  seal,
+  form as editor,
+  domainsOf,
 } from "../scripts/render.js";
 import { translate, templates } from "../scripts/text.js";
 
@@ -48,13 +57,16 @@ const users = [gm, assistant, trusted, player, other, nobody];
 // The least trusted account that may create each kind.
 const authorOf = (kind) => (kind === "achievement" ? trusted : player);
 const web = (name) => `https://images.example/${name}.png`;
+// A bundled icon that earlier versions stored on achievements. The file no longer exists.
+const relic = (i) => "modules/domus-nobilium-lore-suite/assets/relic-" + i + ".webp";
+const medalArt = "worlds/test/first-blood.webp";
 
 // One valid editor submission per kind.
 const samples = {
   achievement: {
     title: "First Blood",
     subtitle: "Win your first battle.",
-    image: relic(0),
+    image: medalArt,
   },
   npc: { title: "Mira Velith", relation: "neutral" },
   faction: { title: "House Velith" },
@@ -76,6 +88,8 @@ const form = (e) => ({
 // A small world that applies actions the way the elected GM does and keeps each result.
 class World {
   state = { entries: [], folders: [] };
+  // The world's own storage origins, as the GM passes them.
+  hosts = [];
   #n = 0;
   run(user, action, now = NOW) {
     this.state = change(
@@ -85,6 +99,7 @@ class World {
       users,
       () => "id" + ++this.#n,
       now,
+      this.hosts,
     );
     return this.state;
   }
@@ -279,7 +294,7 @@ describe("creating entries", () => {
       revision: 1,
       title: "First Blood",
       subtitle: "Win your first battle.",
-      image: relic(0),
+      image: medalArt,
       folder: "",
       awards: [],
     });
@@ -414,9 +429,11 @@ describe("creating entries", () => {
     assert.equal(w.create(player, "npc", { dead: 1 }).dead, false);
   });
 
-  test("achievements need a picture, entities may go without, lore has none", () => {
+  test("achievements and entities may go without a picture, lore has none", () => {
     const w = new World();
-    for (const image of ["", undefined, "trophy.txt"])
+    for (const image of ["", undefined, null])
+      assert.equal(w.create(trusted, "achievement", { image }).image, "");
+    for (const image of ["trophy.txt", "../escape.png", 7])
       w.rejects(
         trusted,
         {
@@ -442,7 +459,7 @@ describe("creating entries", () => {
     }
     for (const kind of sections.lore)
       assert.ok(
-        !("image" in w.create(player, kind, { image: relic(1) })),
+        !("image" in w.create(player, kind, { image: "icons/svg/eye.svg" })),
         kind,
       );
   });
@@ -655,6 +672,56 @@ describe("editing and deleting", () => {
     );
   });
 
+  test("GMs may write a new entry in another account's name", () => {
+    const w = new World();
+    // The GM is the author unless they choose someone else.
+    assert.equal(w.create(gm, "prelude").author, "gm");
+    assert.equal(w.create(gm, "prelude", { author: "gm" }).author, "gm");
+    assert.equal(w.create(gm, "prelude", { author: "" }).author, "gm");
+    assert.equal(w.create(gm, "prelude", { author: "player" }).author, "player");
+    assert.equal(w.create(assistant, "npc", { author: "other" }).author, "other");
+    for (const kind of kinds) {
+      const author = authorOf(kind);
+      const e = w.create(gm, kind, { author: author.id });
+      assert.equal(e.author, author.id, kind);
+      assert.equal(e.revision, 1, kind);
+      // The chosen author may change it at once, like one they wrote themselves.
+      assert.equal(w.edit(author, e.id, { title: "Theirs" }).title, "Theirs", kind);
+    }
+    const before = w.state.entries.length;
+    for (const author of ["ghost", "nobody", 42, {}])
+      w.rejects(
+        gm,
+        { op: "create", kind: "prelude", data: { ...samples.prelude, author } },
+        "invalid",
+      );
+    assert.equal(w.state.entries.length, before);
+  });
+
+  test("a player's choice of author is ignored", () => {
+    const w = new World();
+    assert.equal(w.create(player, "prelude", { author: "other" }).author, "player");
+    assert.equal(w.create(player, "prelude", { author: "gm" }).author, "player");
+    assert.equal(w.create(trusted, "achievement", { author: "gm" }).author, "trusted");
+  });
+
+  test("the author is always someone the entry's kind lets write", () => {
+    for (const kind of kinds)
+      for (const user of users)
+        assert.equal(mayAuthor(user, kind), mayCreate(user, kind), kind + " " + user.id);
+    assert.equal(mayAuthor(undefined, "npc"), false);
+    // A player may not create achievements, so they may not be handed one either.
+    const w = new World();
+    w.rejects(
+      gm,
+      { op: "create", kind: "achievement", data: { ...samples.achievement, author: "player" } },
+      "invalid",
+    );
+    const trophy = w.create(gm, "achievement", { author: "trusted" });
+    w.rejects(gm, w.editOf(trophy.id, { author: "player" }), "invalid");
+    assert.equal(w.get(trophy.id).author, "trusted");
+  });
+
   test("deleting removes only that entry", () => {
     const w = new World();
     const keep = w.create(player, "npc");
@@ -667,13 +734,78 @@ describe("editing and deleting", () => {
   });
 });
 
+describe("who may change a prelude", () => {
+  // Every way to change an entry: edit, delete and refile.
+  const changes = (w, id, folder) => [
+    w.editOf(id, { title: "Changed" }),
+    { op: "move", ids: [id], folder },
+    { op: "delete", id, revision: w.get(id).revision },
+  ];
+  const refused = (w, user, id, folder) => {
+    for (const action of changes(w, id, folder)) w.rejects(user, action, "forbidden");
+  };
+  // Changes it every way, ending with a delete, and puts an identical one back.
+  const allowed = (w, user, id, folder) => {
+    const e = w.edit(user, id, { title: "Changed by " + user.id });
+    assert.equal(e.title, "Changed by " + user.id);
+    w.run(user, { op: "move", ids: [id], folder });
+    assert.equal(w.get(id).folder, folder);
+    w.run(user, { op: "delete", id, revision: w.get(id).revision });
+    assert.equal(w.get(id), undefined);
+  };
+
+  test("the author changes their own; other players are refused", () => {
+    const w = new World();
+    const shelf = w.folder(player, "prelude", "Childhood");
+    const e = w.create(player, "prelude");
+    for (const user of [other, trusted, nobody]) refused(w, user, e.id, shelf.id);
+    allowed(w, player, e.id, shelf.id);
+  });
+
+  test("GMs change anyone's", () => {
+    for (const user of [gm, assistant]) {
+      const w = new World();
+      const shelf = w.folder(gm, "prelude", "Childhood");
+      allowed(w, user, w.create(player, "prelude").id, shelf.id);
+    }
+  });
+
+  test("reassigning the author moves the right to edit at once", () => {
+    const w = new World();
+    const shelf = w.folder(gm, "prelude", "Childhood");
+    const e = w.create(player, "prelude");
+    w.edit(gm, e.id, { author: "other" });
+    assert.equal(mayEdit(player, w.get(e.id)), false);
+    assert.equal(mayEdit(other, w.get(e.id)), true);
+    refused(w, player, e.id, shelf.id);
+    // Back to the first author: the second one loses it in turn.
+    w.edit(gm, e.id, { author: "player" });
+    refused(w, other, e.id, shelf.id);
+    w.edit(gm, e.id, { author: "other" });
+    allowed(w, other, e.id, shelf.id);
+  });
+
+  test("a prelude written by the GM, or whose author is gone, is the GMs' alone", () => {
+    const w = new World();
+    const shelf = w.folder(gm, "prelude", "Childhood");
+    const mine = w.create(gm, "prelude");
+    for (const user of [player, other, trusted]) refused(w, user, mine.id, shelf.id);
+    allowed(w, assistant, mine.id, shelf.id);
+
+    // An account deleted from the world.
+    const orphan = { ...w.create(player, "prelude"), author: "ghost" };
+    w.state = { ...w.state, entries: [orphan] };
+    for (const user of [player, other, trusted]) refused(w, user, orphan.id, shelf.id);
+    assert.equal(mayEdit(gm, orphan), true);
+    // The GM may still hand it to someone, who may then edit it.
+    w.edit(gm, orphan.id, { author: "other" });
+    allowed(w, other, orphan.id, shelf.id);
+  });
+});
+
 describe("achievements", () => {
   const starters = (lang) =>
-    templates(lang).map(([title, subtitle], i) => ({
-      title,
-      subtitle,
-      image: relic(i),
-    }));
+    templates(lang).map(([title, subtitle]) => ({ title, subtitle }));
 
   test("the GM adds the nine starter achievements once, in order, in either language", () => {
     for (const lang of ["en", "pt-BR"]) {
@@ -688,6 +820,7 @@ describe("achievements", () => {
       for (const e of w.state.entries) {
         assert.equal(e.kind, "achievement");
         assert.equal(e.author, "gm");
+        assert.equal(e.image, "");
         assert.deepEqual(e.awards, []);
       }
       w.rejects(gm, { op: "starter", data }, "forbidden");
@@ -703,12 +836,34 @@ describe("achievements", () => {
       gm,
       {
         op: "starter",
-        data: [...data.slice(1), { title: "No image", subtitle: "x" }],
+        data: [...data.slice(1), { title: "No subtitle", subtitle: " " }],
       },
       "invalid",
     );
     w.create(trusted, "achievement");
     w.rejects(gm, { op: "starter", data }, "forbidden");
+  });
+
+  test("a bundled icon from an earlier version is dropped, never stored again", () => {
+    for (const i of [0, 4, 8]) assert.equal(oldRelic(relic(i)), true);
+    for (const path of [
+      "",
+      undefined,
+      medalArt,
+      "modules/domus-nobilium-lore-suite/assets/dusk.webp",
+      "modules/other-module/assets/relic-0.webp",
+      "worlds/test/relic-0.webp",
+      relic(1) + "?v=2",
+    ])
+      assert.equal(oldRelic(path), false, String(path));
+    const w = new World();
+    assert.equal(w.create(trusted, "achievement", { image: relic(2) }).image, "");
+    // A world saved by an earlier version still holds the path until the entry is saved.
+    const old = w.create(trusted, "achievement");
+    old.image = relic(3);
+    assert.equal(w.edit(trusted, old.id, { subtitle: "Edited." }).image, "");
+    const kept = w.create(trusted, "achievement");
+    assert.equal(w.edit(trusted, kept.id, { subtitle: "Edited." }).image, medalArt);
   });
 
   test("only GMs award and revoke; awarding twice changes nothing", () => {
@@ -897,6 +1052,126 @@ describe("theories", () => {
   });
 });
 
+describe("gods and entities", () => {
+  // A pantheon entry as it was saved before each entry became one god or entity.
+  const legacy = (extra = {}) => ({
+    id: "old",
+    kind: "pantheon",
+    author: "player",
+    created: NOW,
+    revision: 1,
+    title: "The Old Gods",
+    deities: "Velaria, Orn",
+    domains: "Storms",
+    symbols: "",
+    rites: "",
+    temples: "",
+    notes: "They were here first.",
+    image: "",
+    folder: "",
+    ...extra,
+  });
+  const world = (...entries) => {
+    const w = new World();
+    w.state = { entries, folders: [] };
+    return w;
+  };
+
+  test("one entry is one god or entity, with an epithet and no deities list", () => {
+    assert.deepEqual(fields.pantheon, [
+      "epithet",
+      "domains",
+      "symbols",
+      "rites",
+      "temples",
+      "notes",
+    ]);
+    const w = new World();
+    const e = w.create(player, "pantheon", {
+      title: "Velaria",
+      epithet: " Mother of Storms ",
+      domains: "Storms, Sea",
+      deities: "ignored",
+    });
+    assert.equal(e.epithet, "Mother of Storms");
+    assert.equal(e.domains, "Storms, Sea");
+    assert.ok(!("deities" in e));
+    w.rejects(
+      gm,
+      {
+        op: "create",
+        kind: "pantheon",
+        data: { ...samples.pantheon, epithet: "x".repeat(limits.field + 1) },
+      },
+      "invalid",
+    );
+  });
+
+  test("carry puts old deities text at the top of the notes, under a heading, once", () => {
+    assert.equal(
+      carry(legacy(), "Deities"),
+      "## Deities\nVelaria, Orn\n\nThey were here first.",
+    );
+    assert.equal(carry(legacy({ notes: "" }), "Divindades"), "## Divindades\nVelaria, Orn");
+    // Nothing to carry, or already carried.
+    for (const e of [
+      legacy({ deities: "" }),
+      legacy({ deities: "  " }),
+      legacy({ deities: undefined }),
+      legacy({ notes: "Gods: Velaria, Orn." }),
+    ])
+      assert.equal(carry(e, "Deities"), e.notes);
+    assert.equal(carry(undefined, "Deities"), "");
+    const once = carry(legacy(), "Deities");
+    assert.equal(carry(legacy({ notes: once }), "Deities"), once);
+  });
+
+  test("old deities text is never dropped: it leaves the entry only once the notes hold it", () => {
+    const w = world(legacy());
+    // An edit that leaves the notes as they were keeps the old text on the entry.
+    let e = w.edit(player, "old", { epithet: "The first" });
+    assert.equal(e.deities, "Velaria, Orn");
+    assert.equal(e.notes, "They were here first.");
+    assert.equal(e.epithet, "The first");
+    // The editor sends the notes with the old text carried in; then it is removed.
+    e = w.edit(player, "old", { notes: carry(e, "Deities") });
+    assert.ok(!("deities" in e));
+    assert.equal(e.notes, "## Deities\nVelaria, Orn\n\nThey were here first.");
+    // Editing again carries nothing more.
+    e = w.edit(player, "old", { notes: carry(e, "Deities") });
+    assert.equal(e.notes.match(/Velaria, Orn/g).length, 1);
+    assert.equal(e.revision, 4);
+    // An empty old field simply goes away on the next edit.
+    const blank = world(legacy({ deities: "" })).edit(player, "old", {});
+    assert.ok(!("deities" in blank));
+  });
+
+  test("domains read as a list of tags", () => {
+    assert.deepEqual(domainsOf(" Storms, Sea ;Vengeance · Oaths,, "), [
+      "Storms",
+      "Sea",
+      "Vengeance",
+      "Oaths",
+    ]);
+    assert.deepEqual(domainsOf(""), []);
+    assert.deepEqual(domainsOf(undefined), []);
+  });
+
+  test("labels: Gods & Entities sit in the Lore group, beside Stories", () => {
+    for (const [lang, kind, lore, stories, one, folder] of [
+      ["en", "Gods & Entities", "Lore", "Stories", "God or entity", "Pantheon"],
+      ["pt-BR", "Deuses e Entidades", "Lore", "História", "Deus ou entidade", "Panteão"],
+    ]) {
+      assert.equal(translate(lang, plural("pantheon")), kind);
+      assert.equal(translate(lang, "entities"), lore);
+      assert.equal(translate(lang, "lore"), stories);
+      assert.equal(translate(lang, "pantheon"), one);
+      assert.equal(translate(lang, "folder:pantheon"), folder);
+      for (const f of fields.pantheon) assert.ok(translate(lang, f), f);
+    }
+  });
+});
+
 describe("folders", () => {
   test("anyone with an account creates folders for kinds they may create", () => {
     const w = new World();
@@ -1009,206 +1284,33 @@ describe("folders", () => {
   });
 });
 
-describe("import", () => {
-  const item = (kind, title, extra = {}) => ({
-    kind,
-    ...samples[kind],
-    title,
-    ...extra,
-  });
-  const request = (data, folders = []) => ({ op: "import", folders, data });
-
-  test("pages merged into an entry count as imported on the next import", () => {
+describe("entries brought in from Foundry pages", () => {
+  // Older worlds hold entries that remember the Foundry pages they came from.
+  test("edits keep the source and merged pages, and deletes still work", () => {
     const w = new World();
-    w.run(
-      gm,
-      request([item("place", "Porto", { source: "J.Places.P", also: ["J.Maps.M"] })]),
-    );
-    assert.deepEqual(w.state.entries[0].also, ["J.Maps.M"]);
-    w.run(gm, request([item("place", "Porto map", { source: "J.Maps.M" })]));
-    assert.equal(w.state.entries.length, 1);
-    w.rejects(gm, request([item("place", "X", { also: "J.Maps.M" })]), "invalid");
-    w.rejects(gm, request([item("place", "X", { also: [7] })]), "invalid");
-  });
-
-  test("only GMs import", () => {
-    const w = new World();
-    for (const user of [trusted, player])
-      w.rejects(user, request([item("npc", "A")]), "forbidden");
-    w.run(assistant, request([item("npc", "A")]));
-    assert.equal(w.state.entries[0].author, "assistant");
-  });
-
-  test("creates entries in the given order, above older ones, with sources and folders", () => {
-    const w = new World();
-    w.create(gm, "chronicle", { title: "Old" });
-    w.run(
-      gm,
-      request(
-        [
-          item("npc", "Mira", {
-            folder: "npc|nobres",
-            source: "JournalEntry.J.JournalEntryPage.1",
-            image: web("mira"),
-            notes: `![Map](${web("map")})`,
-          }),
-          item("place", "Porto", {
-            source: "JournalEntry.J.JournalEntryPage.2",
-          }),
-          item("chronicle", "Recap", { folder: "no such key" }),
-        ],
-        [{ key: "npc|nobres", kind: "npc", name: "Nobres" }],
-      ),
-    );
-    const [mira, porto, recap] = w.state.entries;
+    const npc = w.create(gm, "npc", { title: "Mira" });
+    const place = w.create(gm, "place", { title: "Porto" });
+    Object.assign(w.get(npc.id), { source: "JournalEntry.J.JournalEntryPage.1" });
+    Object.assign(w.get(place.id), {
+      source: "JournalEntry.J.JournalEntryPage.2",
+      also: ["JournalEntry.M.JournalEntryPage.3"],
+    });
+    const edited = w.edit(gm, place.id, { title: "Porto Velho" });
+    assert.equal(edited.title, "Porto Velho");
+    assert.equal(edited.source, "JournalEntry.J.JournalEntryPage.2");
+    assert.deepEqual(edited.also, ["JournalEntry.M.JournalEntryPage.3"]);
+    w.run(gm, { op: "delete", id: npc.id, revision: 1 });
     assert.deepEqual(
       w.state.entries.map((e) => e.title),
-      ["Mira", "Porto", "Recap", "Old"],
-    );
-    assert.deepEqual(w.state.folders, [
-      {
-        id: mira.folder,
-        kind: "npc",
-        name: "Nobres",
-        author: "gm",
-        created: NOW,
-      },
-    ]);
-    assert.equal(mira.source, "JournalEntry.J.JournalEntryPage.1");
-    assert.equal(mira.image, web("mira"));
-    assert.equal(porto.source, "JournalEntry.J.JournalEntryPage.2");
-    assert.equal(porto.folder, "");
-    assert.equal(recap.folder, "");
-    assert.ok(!("source" in recap));
-  });
-
-  test("reuses folders with the same name, ignoring case, within each kind", () => {
-    const w = new World();
-    const nobles = w.folder(player, "npc", "Nobres");
-    w.run(
-      gm,
-      request(
-        [
-          item("npc", "A", { folder: "a" }),
-          item("faction", "B", { folder: "b" }),
-          item("faction", "C", { folder: "c" }),
-        ],
-        [
-          { key: "a", kind: "npc", name: "NOBRES" },
-          { key: "b", kind: "faction", name: "Nobres" },
-          { key: "c", kind: "faction", name: "nobres" },
-        ],
-      ),
-    );
-    assert.equal(w.state.folders.length, 2);
-    const factions = w.state.folders[1];
-    assert.deepEqual(w.state.folders[0], nobles); // kept as the player named it
-    assert.deepEqual(
-      [factions.kind, factions.name, factions.author],
-      ["faction", "Nobres", "gm"],
-    );
-    const folderOf = (title) =>
-      w.state.entries.find((e) => e.title === title).folder;
-    assert.deepEqual(
-      [folderOf("A"), folderOf("B"), folderOf("C")],
-      [nobles.id, factions.id, factions.id],
+      ["Porto Velho"],
     );
   });
-
-  test("skips pages already imported, so repeating an import is safe", () => {
-    const w = new World();
-    const first = request([
-      item("npc", "A", { source: "s1" }),
-      item("npc", "B", { source: "s2" }),
-    ]);
-    w.run(gm, first);
-    w.edit(gm, w.state.entries[0].id, { title: "A, edited" });
-    w.run(gm, first);
-    assert.deepEqual(
-      w.state.entries.map((e) => e.title),
-      ["A, edited", "B"],
-    );
-    w.run(gm, request([...first.data, item("npc", "C", { source: "s3" })]));
-    assert.deepEqual(
-      w.state.entries.map((e) => e.title),
-      ["C", "A, edited", "B"],
-    );
-    assert.equal(w.state.entries[1].source, "s1"); // edits keep the source
-
-    const twice = new World();
-    twice.run(
-      gm,
-      request([
-        item("npc", "X", { source: "dup" }),
-        item("npc", "Y", { source: "dup" }),
-      ]),
-    );
-    assert.equal(twice.state.entries.length, 1);
-  });
-
-  test("refuses malformed or oversized requests as a whole", () => {
-    const w = new World();
-    const ok = item("npc", "A");
-    const folder = (key, kind, name) => ({ key, kind, name });
-    for (const action of [
-      request("nope"),
-      { op: "import", data: [ok] },
-      request(Array(501).fill(ok)),
-      request(
-        [ok],
-        Array.from({ length: 201 }, (_, i) => folder("k" + i, "npc", "F" + i)),
-      ),
-      request([], [folder("k", "achievement", "Trophies")]),
-      request([], [folder(1, "npc", "F")]),
-      request([], [null]),
-      request([], [folder("k", "npc", " ")]),
-      request([], [folder("k", "npc", "x".repeat(limits.folder + 1))]),
-      request([{ ...ok, source: "x".repeat(201) }]),
-      request([{ ...ok, source: 42 }]),
-      request([ok, { ...ok, title: "" }]),
-      request([item("place", "P", { folder: "k" })], [folder("k", "npc", "F")]),
-    ])
-      w.rejects(gm, action, "invalid");
-    w.rejects(gm, request([{ ...ok, kind: "dragon" }]), "forbidden");
-  });
-
-  test("accepts requests right at the limits", () => {
-    const w = new World();
-    w.run(
-      gm,
-      request(
-        Array.from({ length: 500 }, (_, i) =>
-          item("npc", "N" + i, { source: "s" + i }),
-        ),
-        Array.from({ length: 200 }, (_, i) => ({
-          key: "k" + i,
-          kind: "npc",
-          name: "F" + i,
-        })),
-      ),
-    );
-    assert.equal(w.state.entries.length, 500);
-    assert.equal(w.state.folders.length, 200);
-    w.run(
-      gm,
-      request([item("npc", "Long source", { source: "x".repeat(200) })]),
-    );
-    assert.equal(w.state.entries[0].source.length, 200);
-  });
-
-  test(
-    "refuses an empty item with an error code",
-    () => {
-      const w = new World();
-      w.rejects(gm, request([null]), "invalid");
-    },
-  );
 });
 
 describe("images", () => {
   test("validImage accepts relative Foundry paths and nothing that escapes them", () => {
     for (const path of [
-      relic(0),
+      "modules/domus-nobilium-lore-suite/assets/dusk.webp",
       "icons/svg/eye.svg",
       "worlds/test/An Album/óleo.webp",
       "a%20b.PNG",
@@ -1283,7 +1385,7 @@ describe("images", () => {
   });
 
   test("anyImage is either kind of image", () => {
-    assert.equal(anyImage(relic(0)), true);
+    assert.equal(anyImage("icons/svg/eye.svg"), true);
     assert.equal(anyImage(web("a")), true);
     assert.equal(anyImage("http://images.example/a.png"), false);
     assert.equal(anyImage("../a.png"), false);
@@ -1323,6 +1425,109 @@ describe("images", () => {
         [rich]: `![Local](icons/svg/eye.svg)\nSee ${web("link")}`,
       });
     }
+  });
+
+  test("safeImage accepts what Foundry and its hosts hand back, and nothing unsafe", () => {
+    for (const path of [
+      relic(0),
+      "worlds/test/Mira [1], token.png",
+      "worlds/test/a.webp?1700000000",
+      "worlds/test/100%25.png",
+      "tokens/a b/c.JPG",
+      "https://media.host.example/u/12/portrait?sig=a%2Fb&v=2",
+      "https://bucket.s3.us-east-1.amazonaws.com/worlds/x/My%20Map.webp",
+      "http://192.168.1.5:9000/bucket/a.png",
+      "HTTPS://CDN.EXAMPLE/A",
+      "https://cdn.example/" + "a".repeat(2000),
+    ])
+      assert.equal(safeImage(path), true, path);
+    for (const path of [
+      "",
+      null,
+      42,
+      {},
+      "notes.txt",
+      "worlds/test/portrait",
+      "javascript:alert(1)",
+      "JaVaScRiPt:alert(1)//a.png",
+      "data:image/png;base64,AAAA",
+      "blob:https://journal.test/1",
+      "file:///etc/passwd.png",
+      "ftp://host/a.png",
+      "//evil.example/a.png",
+      "/root.png",
+      " icons/a.png",
+      "../a.png",
+      "icons/../../a.png",
+      "icons/%2e%2e/a.png",
+      "icons/./a.png",
+      "a\\b.png",
+      "C:\\x.png",
+      "a:b.png",
+      "a%3Ab.png",
+      "a%00.png",
+      "a\nb.png",
+      "a%0Ab.png",
+      "a%E0%A4%A.png",
+      'a.png"onerror="x',
+      "a<b>.png",
+      "a`b.png",
+      "https://user:pw@cdn.example/a.png",
+      "https://user@cdn.example/a.png",
+      "https://cdn.example/a b.png",
+      "https://cdn.example/a\tb.png",
+      'https://cdn.example/a.png"onerror="alert(1)',
+      "https://cdn.example/<svg>",
+      "https:",
+      "https://cdn.example/" + "a".repeat(2030),
+    ])
+      assert.equal(safeImage(path), false, String(path));
+    assert.equal(webImage("worlds/a.png"), false);
+    assert.equal(webImage("https://cdn.example/a?x=1"), true);
+    assert.equal(webImage("javascript:alert(1)"), false);
+    assert.equal(originOf("https://cdn.example:8443/a?x=1"), "https://cdn.example:8443");
+    assert.equal(originOf("worlds/a.png"), "");
+    assert.equal(originOf("javascript:alert(1)"), "");
+  });
+
+  test("pictures from a host's storage are saved, with or without an extension", () => {
+    const cdn = "https://media.host.example/modules%2Fx%2Fstorage/abc?v=1";
+    for (const user of [trusted, gm]) {
+      const w = new World();
+      assert.equal(w.create(user, "achievement", { image: cdn }).image, cdn);
+      assert.equal(w.create(user, "npc", { image: "http://lan.example:9000/b/a.png" }).image, "http://lan.example:9000/b/a.png");
+      assert.equal(w.create(user, "place", { image: "worlds/x/Map [2].webp" }).image, "worlds/x/Map [2].webp");
+    }
+    const w = new World();
+    for (const image of ["javascript:alert(1)", "data:image/png;base64,AAAA", "//evil.example/a.png", "worlds/x"])
+      w.rejects(gm, { op: "create", kind: "npc", data: { ...samples.npc, image } }, "invalid");
+  });
+
+  test("players add web images only from the world's own storage origins", () => {
+    const own = "https://media.host.example/modules%2Fx%2Fstorage/abc?v=1";
+    const w = new World();
+    w.hosts = ["https://media.host.example"];
+    const npc = w.create(player, "npc", { image: own, notes: `![Map](${own}&map)` });
+    assert.equal(npc.image, own);
+    const theory = w.create(player, "theory", { body: `![Clue](${own})` });
+    assert.match(theory.body, /media\.host\.example/);
+    // The same origin with another port or scheme is another origin.
+    for (const image of [
+      web("other"),
+      "https://media.host.example:8443/a.png",
+      "http://media.host.example/a.png",
+      "https://evil.media.host.example/a.png",
+    ]) {
+      w.rejects(player, w.editOf(npc.id, { image }), "remote");
+      w.rejects(player, w.editOf(npc.id, { notes: `![x](${image})` }), "remote");
+    }
+    // Without the GM vouching for the origin, the same address is refused.
+    const strict = new World();
+    strict.rejects(
+      player,
+      { op: "create", kind: "npc", data: { ...samples.npc, image: own } },
+      "remote",
+    );
   });
 
   test("players keep web images already on their entries but cannot add new ones", () => {
@@ -1418,21 +1623,8 @@ describe("immutability", () => {
       [gm, { op: "removeComment", id: theory.id, comment }],
       [gm, { op: "status", id: theory.id, status: "confirmed" }],
       [gm, { op: "heat", id: theory.id, heat: "hot" }],
-      [
-        gm,
-        {
-          op: "import",
-          folders: [{ key: "k", kind: "npc", name: "Nobres" }],
-          data: [{ kind: "npc", ...samples.npc, folder: "k", source: "s" }],
-        },
-      ],
       [other, w.editOf(npc.id, { title: "Mine" }), "forbidden"],
       [gm, { op: "move", ids: [npc.id, "ghost"], folder: "" }, "missing"],
-      [
-        gm,
-        { op: "import", folders: [], data: [{ kind: "npc", title: "" }] },
-        "invalid",
-      ],
     ];
     const state = deepFreeze(w.state);
     const snapshot = structuredClone(state);
@@ -1503,12 +1695,16 @@ describe("prose markup", () => {
     assert.ok(remote.includes(`src="${web("bay")}"`));
     assert.ok(remote.includes('referrerpolicy="no-referrer"'));
     assert.ok(!remote.includes("<figcaption>"));
+    // A host's CDN address without an extension is used as it is, escaped.
+    const cdn = html("![](https://media.host.example/a?x=1&v='2')");
+    assert.ok(cdn.includes(`src="https://media.host.example/a?x=1&amp;v=&#39;2&#39;"`), cdn);
+    assert.ok(cdn.includes('referrerpolicy="no-referrer"'));
     // Only a line that is exactly one valid image becomes a figure.
     for (const line of [
       "![x](javascript:alert(1))",
       "![x](../secret.png)",
       "![x](//evil.example/a.png)",
-      "![x](http://evil.example/a.png)",
+      "![x](data:image/png;base64,AAAA)",
       "text ![x](icons/a.png)",
       "![x](icons/a.png) text",
     ])
@@ -1604,6 +1800,22 @@ describe("prose markup", () => {
 });
 
 describe("render helpers", () => {
+  test("pictures: host addresses as they are, Foundry's own routes never", () => {
+    const route = (p) => "/routed/" + p;
+    const cdn = "https://media.host.example/u/1/portrait?sig=1";
+    assert.match(picture(cdn, route), /^<img [^>]*src="https:\/\/media\.host\.example\/u\/1\/portrait\?sig=1"/);
+    assert.match(picture("worlds/x/Mira [1].webp", route), /src="\/routed\/worlds\/x\/Mira \[1\]\.webp"/);
+    assert.equal(picture("javascript:alert(1)", route), "");
+    globalThis.location = { origin: "https://vtt.example" };
+    try {
+      assert.equal(picture("https://vtt.example/logout", route), "");
+      assert.equal(picture("https://vtt.example/join?x=1.png", route), "");
+      assert.match(picture("https://vtt.example/worlds/a.webp?v=2", route), /^<img /);
+      assert.match(picture(cdn, route), /^<img /);
+    } finally {
+      delete globalThis.location;
+    }
+  });
   test("escape covers the five HTML-significant characters", () => {
     assert.equal(
       escape(`<a href="x" title='y'>&</a>`),
@@ -1645,6 +1857,37 @@ describe("render helpers", () => {
     assert.equal(firstImage("no images"), "");
     assert.equal(minutes(""), 1);
     assert.equal(minutes("word ".repeat(400)), 2);
+  });
+
+  test("achievements show their picture in a seal, or the trophy without one", () => {
+    const route = (path) => "/routed/" + path;
+    const art = seal(medalArt, route, "big");
+    assert.match(art, /^<span class="seal big"><img [^>]*src="\/routed\/worlds\/test\/first-blood\.webp"[^>]*><\/span>$/);
+    for (const path of ["", undefined, relic(0), "../escape.png"]) {
+      const empty = seal(path, route);
+      assert.ok(empty.startsWith('<span class="seal ">'), String(path));
+      assert.ok(!empty.includes("<img"), String(path));
+      assert.ok(empty.includes("<svg"), String(path));
+    }
+    // Bundled icons from earlier versions are never requested.
+    assert.equal(picture(relic(5), route), "");
+    assert.match(picture(medalArt, route), /^<img /);
+  });
+
+  test("the achievement editor treats a bundled icon as no picture", () => {
+    const route = (path) => "/routed/" + path;
+    const t = (key) => key;
+    const old = { kind: "achievement", title: "Old", subtitle: "x", image: relic(1) };
+    const html = editor("achievement", old, t, route);
+    assert.ok(html.includes('<input name="image" type="hidden" value="">'));
+    assert.ok(!html.includes("relic"));
+    assert.ok(html.includes('data-act="noImage"'));
+    const fresh = editor("achievement", undefined, t, route);
+    assert.ok(fresh.includes('<input name="image" type="hidden" value="">'));
+    assert.ok(!fresh.includes("<img"));
+    const kept = editor("achievement", { ...old, image: medalArt }, t, route);
+    assert.ok(kept.includes(`value="${medalArt}"`));
+    assert.ok(kept.includes('src="/routed/' + medalArt + '"'));
   });
 });
 

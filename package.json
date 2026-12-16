@@ -1,6 +1,6 @@
 {
   "name": "domus-nobilium-lore-suite",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Collaborative campaign journal for Foundry VTT",
   "scripts": {
     "test": "node --test tests/*.test.js",
@@ -11,8 +11,7 @@
   "license": "UNLICENSED",
   "type": "module",
   "devDependencies": {
-    "@fontsource/cinzel": "^5.3.1",
-    "@fontsource/eb-garamond": "^5.3.1",
+    "@fontsource/literata": "^5.3.1",
     "@fontsource/source-sans-3": "^5.3.2",
     "fflate": "^0.8.4",
     "lucide-static": "^1.93.0",
