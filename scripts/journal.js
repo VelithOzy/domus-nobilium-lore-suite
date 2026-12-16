@@ -323,7 +323,7 @@ export class Journal {
   <main class="wrap">
    ${api.online() ? "" : `<p class="notice" role="status">${icon("triangle-alert")} ${t("offline")}</p>`}
    <div class="toolbar">
-    <div class="switch">${(ach ? ["all", "earned", "locked"] : tabs[tab]).map((k) => btn(ach ? "filter" : "kind", t(ach ? k : k + "s"), ach ? "" : glyphs[k], selected(ach ? this.filter === k : kind === k), k)).join("")}</div>
+    <div class="switch">${(ach ? ["all", "earned", "locked"] : tabs[tab]).map((k) => btn(ach ? "filter" : "kind", t(ach ? k : k === "theory" ? "theories" : k + "s"), ach ? "" : glyphs[k], selected(ach ? this.filter === k : kind === k), k)).join("")}</div>
     <div class="row controls">
      ${ach ? pick("person", ["party", ...this.players.map((u) => u.id)], this.person, (k) => (k === "party" ? t("party") : this.name(k))) : ""}
      ${kind === "npc" ? pick("filter", ["all", ...relations, "dead"], this.filter) : ""}

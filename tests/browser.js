@@ -26,6 +26,13 @@ const click = async (p, act, id) =>
     .click();
 const fill = (p, name, value) => p.locator('[name="' + name + '"]').fill(value);
 const submit = (p) => p.locator("#panel button[type=submit]").click();
+const labels = async (p, selector, expected) =>
+  assert.deepEqual(
+    (await p.locator(selector + " button").allTextContents()).map((t) =>
+      t.trim(),
+    ),
+    expected,
+  );
 try {
   for (const actor of ["gm", "trusted", "player", "away"]) {
     const p = (pages[actor] = await context.newPage());
@@ -129,7 +136,9 @@ try {
   await submit(trusted);
   await player.getByText("Journey", { exact: true }).waitFor();
   await player.bringToFront();
+  await labels(player, "nav", ["Achievements", "Entities", "Lore"]);
   await click(player, "tab", "entities");
+  await labels(player, ".switch", ["NPCs", "Factions", "Pantheons"]);
   await click(player, "new");
   await player.screenshot({ path: "dist/entity.png" });
   await fill(player, "title", "José");
@@ -148,6 +157,7 @@ try {
   await click(player, "reset");
   assert.equal(await player.locator("article").count(), 1);
   await click(player, "tab", "lore");
+  await labels(player, ".switch", ["Theories", "Preludes"]);
   await click(player, "new");
   await fill(player, "title", "Omen");
   await fill(player, "body", "The bell rings twice.");
@@ -184,6 +194,8 @@ try {
   await player.locator("#language").selectOption("pt-BR");
   await player.locator("#panel .head button").click();
   await player.getByText("Prelúdios", { exact: true }).waitFor();
+  await labels(player, "nav", ["Conquistas", "Entidades", "História"]);
+  await labels(player, ".switch", ["Teorias", "Prelúdios"]);
   await player.setViewportSize({ width: 390, height: 844 });
   await click(player, "tab", "achievements");
   assert.ok(
@@ -200,6 +212,7 @@ try {
   );
   await player.setViewportSize({ width: 320, height: 640 });
   await click(player, "tab", "entities");
+  await labels(player, ".switch", ["PNJs", "Facções", "Panteões"]);
   await click(player, "kind", "pantheon");
   await click(player, "new");
   await fill(player, "title", "A".repeat(90));
