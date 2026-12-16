@@ -36,33 +36,42 @@ const MSG = {
     "Only the GM and trusted players can add web images. Upload the image or use a Foundry path.",
   offline: "No GM is connected. You can read, but changes can't be saved.",
   retry: "Your draft is still here. Try again when a GM reconnects.",
+  uploadFailed:
+    "The picture was not saved: Foundry's file storage did not accept the upload. The browser console (F12) shows why.",
 };
 
 fs.mkdirSync("dist", { recursive: true });
 const browser = await chromium.launch({ channel: "chrome", headless: true });
-const context = await browser.newContext({
-  viewport: { width: 1440, height: 940 },
-});
-await context.route("**/*", (route) => {
-  const url = new URL(route.request().url());
-  if (url.host !== "journal.test") return route.abort();
-  const path = decodeURIComponent(url.pathname)
-    .replace("/modules/" + ID + "/", "")
-    .replace(/^\//, "");
-  if (!path)
-    return route.fulfill({
-      contentType: "text/html",
-      body: '<!DOCTYPE html><script type="module" src="/tests/foundry.js"></script>',
-    });
-  // Uploaded pictures don't exist here: they fail like a missing file would.
-  if (!/^(tests|scripts|assets|styles)\//.test(path) || !fs.existsSync(path))
-    return route.abort();
-  return route.fulfill({ path });
-});
+// The hosted variant's storage serves every picture from a CDN host.
+const CDN_HOST = "media.hosted.test";
+async function serve(ctx) {
+  await ctx.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.host === CDN_HOST)
+      return route.fulfill({ path: PICTURE, contentType: "image/webp" });
+    if (url.host !== "journal.test") return route.abort();
+    const path = decodeURIComponent(url.pathname)
+      .replace("/modules/" + ID + "/", "")
+      .replace(/^\//, "");
+    if (!path)
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<!DOCTYPE html><script type="module" src="/tests/foundry.js"></script>',
+      });
+    // Uploaded pictures don't exist here: they fail like a missing file would.
+    if (!/^(tests|scripts|assets|styles)\//.test(path) || !fs.existsSync(path))
+      return route.abort();
+    return route.fulfill({ path });
+  });
+}
+const viewport = { width: 1440, height: 940 };
+const context = await browser.newContext({ viewport });
+await serve(context);
 
 // ---------- helpers ----------
 const pages = {},
-  errors = [];
+  errors = [],
+  logged = [];
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 // Retries a block of assertions until it passes, for state that arrives through the GM.
 async function eventually(check, timeout = 9000) {
@@ -117,6 +126,9 @@ const heading = (p) => p.locator("main header h1");
 const sheetTitle = (p) => p.locator("#panel .sheet-head h2");
 const isFocused = (loc) =>
   loc.evaluate((el) => el.getRootNode().activeElement === el);
+// Upload requests the client's FilePicker received (see tests/foundry.js).
+const uploadsOf = (p) =>
+  p.evaluate(() => window.files.calls.filter((c) => c.startsWith("upload ")).length);
 
 async function go(p, kind) {
   await p.locator(`.rail nav [data-act="kind"][data-id="${kind}"]`).click();
@@ -162,10 +174,10 @@ async function chooseByKeys(p, menu, keys) {
 }
 
 // The world as the GM holds it.
-const world = () => pages.gm.evaluate(() => window.snapshot());
-async function stored(kind, title) {
+const world = (set = pages) => set.gm.evaluate(() => window.snapshot());
+async function stored(kind, title, set = pages) {
   const key = kind === "achievement" ? "journal" : "entries-" + kind;
-  return (await world())[key]?.entries?.find((e) => e.title === title);
+  return (await world(set))[key]?.entries?.find((e) => e.title === title);
 }
 const folders = async () => (await world()).folders?.folders ?? [];
 
@@ -1290,17 +1302,7 @@ async function images() {
 
   // The GM uploads a portrait: it is cropped to the card's shape first.
   await gm.bringToFront();
-  await gm.evaluate(() => {
-    const picker = foundry.applications.apps.FilePicker;
-    const upload = picker.uploadPersistent;
-    window.uploads = [];
-    picker.uploadPersistent = (id, path, file, ...rest) => {
-      window.uploads.push(file.name);
-      window.uploaded = file;
-      return upload(id, path, file, ...rest);
-    };
-  });
-  const uploads = () => gm.evaluate(() => window.uploads.length);
+  const uploads = () => uploadsOf(gm);
   await go(gm, "npc");
   await newEntry(gm, "Lady Corvina");
   await gm.locator('#panel [data-act="image"]').click();
@@ -1631,10 +1633,131 @@ async function layout() {
   step("layout: no overflow at 1440 and 390, Portuguese labels");
 }
 
+// Uploading, choosing a Foundry file and portraits, on plain Foundry and on a host that keeps
+// files in its own storage (see "?hosted" in tests/foundry.js).
+async function storage(set, onHost) {
+  const { gm, player } = set;
+  const label = onHost ? "hosted" : "plain";
+  const dusk = "modules/" + ID + "/assets/dusk.webp";
+  const UPLOADED = onHost
+    ? new RegExp(`^https://media\\.hosted\\.test/modules%2F${ID}%2Fstorage/\\w+\\?v=1$`)
+    : STORED;
+  const LIBRARY = onHost ? "https://media.hosted.test/library/banner?sig=9" : dusk;
+  const dialogOpen = (p) =>
+    p.evaluate((id) => document.getElementById(id).shadowRoot.querySelector("dialog").open, ID);
+  const loaded = (img) => img.evaluate((el) => el.complete && el.naturalWidth > 0);
+
+  // Portraits: the character's picture (a CDN address on the host), else its token image when
+  // the portrait is Foundry's default, else initials when the file is missing.
+  await gm.bringToFront();
+  await go(gm, "achievement");
+  const portrait = (name) => gm.locator(`.roster .face[aria-label="${name}"] img`);
+  await eventually(async () => {
+    assert.equal(await portrait("Aldric").getAttribute("src"), "/" + dusk);
+    assert.ok(await loaded(portrait("Aldric")), "the token image shows");
+  });
+  if (onHost)
+    await eventually(async () => {
+      assert.equal(
+        await portrait("Mira").getAttribute("src"),
+        "https://media.hosted.test/portraits/mira?sig=1",
+      );
+      assert.ok(await loaded(portrait("Mira")), "the CDN portrait shows");
+    });
+  await expectCount(portrait("Elowen"), 0);
+  await expectText(gm.locator('.roster .face[aria-label="Elowen"] .monogram'), "E");
+
+  // A player uploads without cropping. On the host, the address comes from storage the GM
+  // hasn't seen yet: the GM finds that file in the host's listing and accepts it.
+  await player.bringToFront();
+  await go(player, "npc");
+  await newEntry(player, `Wren (${label})`);
+  await player.locator('#panel [data-act="image"]').click();
+  await player.locator("#file").setInputFiles(PICTURE);
+  await player.locator("#cropper .crop-sheet").waitFor();
+  await player.locator('#cropper [data-crop="skip"]').click();
+  await player.locator("#cropper").waitFor({ state: "hidden" });
+  const fromPlayer = await player.locator('#panel [name="image"]').inputValue();
+  assert.match(fromPlayer, UPLOADED);
+  await save(player);
+  assert.equal((await stored("npc", `Wren (${label})`, set)).image, fromPlayer);
+  if (onHost)
+    assert.deepEqual((await world(set)).hosts.hosts, ["https://media.hosted.test"]);
+  // A web address typed by a player must still be the world's own storage.
+  await newEntry(player, `Wren's map (${label})`);
+  await player.locator('#panel [data-act="image"]').click();
+  await player.locator('#picker [name="path"]').fill("https://images.example.test/x.webp");
+  await player.locator("#picker form.path button[type=submit]").click();
+  await player.locator("#picker [role=alert]").waitFor();
+  await player.locator('#picker [name="path"]').fill(LIBRARY);
+  await player.locator("#picker form.path button[type=submit]").click();
+  await player.locator("#picker").waitFor({ state: "hidden" });
+  assert.equal(await player.locator('#panel [name="image"]').inputValue(), LIBRARY);
+  await save(player);
+  assert.equal((await stored("npc", `Wren's map (${label})`, set)).image, LIBRARY);
+
+  // The GM picks an existing file in Foundry's own file browser. The journal steps aside and
+  // comes back with the unsaved form as it was.
+  await gm.bringToFront();
+  await go(gm, "npc");
+  await newEntry(gm, `Corvin (${label})`, { occupation: "Herald" });
+  await gm.locator('#panel [data-act="image"]').click();
+  await gm.locator('#picker [data-act="browse"]').click();
+  await gm.locator("#file-picker").waitFor();
+  assert.equal(await dialogOpen(gm), false, "the journal steps aside");
+  await gm.locator("#file-picker .close").click();
+  await gm.locator("#file-picker").waitFor({ state: "detached" });
+  await eventually(async () => assert.equal(await dialogOpen(gm), true));
+  await gm.locator("#picker .sheet").waitFor();
+  assert.equal(await gm.locator('#panel [name="image"]').inputValue(), "");
+  await gm.locator('#picker [data-act="browse"]').click();
+  await gm.locator(`#file-picker [data-path="${LIBRARY}"]`).click();
+  await eventually(async () => assert.equal(await dialogOpen(gm), true));
+  await gm.locator("#picker").waitFor({ state: "hidden" });
+  assert.equal(await gm.locator('#panel [name="image"]').inputValue(), LIBRARY);
+  assert.equal(await gm.locator('#panel [name="title"]').inputValue(), `Corvin (${label})`);
+  assert.equal(await gm.locator('#panel [name="occupation"]').inputValue(), "Herald");
+  await save(gm);
+  assert.equal((await stored("npc", `Corvin (${label})`, set)).image, LIBRARY);
+  await expectCount(card(gm, `Corvin (${label})`).locator(".frame img"), 1);
+  assert.ok(await loaded(card(gm, `Corvin (${label})`).locator(".frame img")));
+
+  // When the storage refuses, the user sees what failed and why; the console has the details.
+  await newEntry(gm, `Seraphine (${label})`);
+  await gm.evaluate(() => (window.files.refuse = "Storage quota exceeded"));
+  const before = logged.length;
+  await gm.locator('#panel [data-act="image"]').click();
+  await gm.locator("#file").setInputFiles(PICTURE);
+  await gm.locator("#cropper .crop-sheet").waitFor();
+  await gm.locator('#cropper [data-crop="skip"]').click();
+  await expectText(
+    gm.locator("#cropper [role=alert]"),
+    MSG.uploadFailed + " (Storage quota exceeded)",
+  );
+  assert.ok(
+    logged.slice(before).some((m) => m.startsWith(`gm: ${ID} | upload failed`)),
+    "the failure is logged with the module's name",
+  );
+  // Then it works: crop and use.
+  await gm.evaluate(() => delete window.files.refuse);
+  await gm.locator('#cropper [data-crop="apply"]').click();
+  await gm.locator("#cropper").waitFor({ state: "hidden" });
+  const fromGM = await gm.locator('#panel [name="image"]').inputValue();
+  assert.match(fromGM, UPLOADED);
+  await save(gm);
+  assert.equal((await stored("npc", `Seraphine (${label})`, set)).image, fromGM);
+  // The host's own FilePicker class did the work; Foundry's base class was never asked.
+  for (const p of [gm, player]) {
+    const calls = await p.evaluate(() => window.files.calls);
+    assert.ok(!calls.some((c) => c.startsWith("base-class")), calls.join("\n"));
+  }
+  step(`storage (${label}): portraits, upload, crop, Foundry files, failures`);
+}
+
 // ---------- run ----------
-try {
-  for (const actor of ["gm", "trusted", "player", "away"]) {
-    const p = (pages[actor] = await context.newPage());
+async function boot(set, ctx, actors, query = "") {
+  for (const actor of actors) {
+    const p = (set[actor] = await ctx.newPage());
     p.setDefaultTimeout(9000);
     p.on("pageerror", (e) => {
       errors.push(actor + ": " + e.message);
@@ -1642,20 +1765,26 @@ try {
     });
     // Deletes and discards ask with window.confirm.
     p.on("dialog", (d) => d.accept());
+    p.on("console", (m) => {
+      if (m.type() === "error") logged.push(actor + ": " + m.text());
+    });
     await p.exposeFunction("publish", (msg) =>
       Promise.all(
-        Object.entries(pages)
+        Object.entries(set)
           .filter(([id]) => id !== "away")
           .map(([, q]) =>
             q.evaluate(([a, m]) => window.receive(a, m), [actor, msg]),
           ),
       ),
     );
-    await p.goto("https://journal.test/#" + actor);
+    await p.goto("https://journal.test/" + query + "#" + actor);
     await p.waitForFunction(() => window.game?.ready);
     await p.keyboard.press("j");
     await p.locator("dialog").waitFor();
   }
+}
+try {
+  await boot(pages, context, ["gm", "trusted", "player", "away"]);
   await shell();
   await achievements();
   await legacyEntries();
@@ -1665,9 +1794,16 @@ try {
   await lore();
   await authorship();
   await images();
+  await storage(pages, false);
   await offline();
   await readingPrefs();
   await layout();
+  // The same journal on a host that keeps files in its own storage.
+  const hosted = {};
+  const hostedContext = await browser.newContext({ viewport });
+  await serve(hostedContext);
+  await boot(hosted, hostedContext, ["gm", "player"], "?hosted");
+  await storage(hosted, true);
   assert.deepEqual(errors, []);
   console.log(
     "UI tests passed for the GM, a trusted player, a player and an offline client.",

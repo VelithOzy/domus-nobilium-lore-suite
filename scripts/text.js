@@ -408,6 +408,14 @@ const labels = {
     "Use a PNG, JPEG, WEBP, GIF or AVIF up to 5 MB.",
     "Use PNG, JPEG, WEBP, GIF ou AVIF de até 5 MB.",
   ],
+  uploadFailed: [
+    "The picture was not saved: Foundry's file storage did not accept the upload. The browser console (F12) shows why.",
+    "A imagem não foi salva: o armazenamento de arquivos do Foundry não aceitou o envio. O console do navegador (F12) mostra o motivo.",
+  ],
+  browseFailed: [
+    "Foundry's file browser could not be opened. The browser console (F12) shows why.",
+    "Não foi possível abrir o navegador de arquivos do Foundry. O console do navegador (F12) mostra o motivo.",
+  ],
 };
 const starters = [
   [

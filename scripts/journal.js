@@ -10,8 +10,9 @@ import {
   sections,
   states,
   heats,
-  validImage,
-  remoteImage,
+  safeImage,
+  webImage,
+  originOf,
 } from "./model.js";
 import { templates } from "./text.js";
 import {
@@ -388,7 +389,8 @@ export class Journal {
     return e ? { act: "detail", id: e.id } : null;
   };
   open() {
-    if (!this.win.open) {
+    // Not while Foundry's file browser has the screen.
+    if (!this.win.open && !this.away) {
       this.draw();
       this.win.showModal();
     }
@@ -477,7 +479,10 @@ export class Journal {
       await fn();
     } catch (err) {
       console.warn(ID, err);
-      const message = this.tk(err.message) || this.t("failed");
+      // A host's own reason, such as why it refused an upload, follows the message.
+      const message =
+        (this.tk(err.message) || this.t("failed")) +
+        (err.detail ? " (" + String(err.detail).slice(0, 300) + ")" : "");
       const sheet =
         this.$("#cropper .sheet") || this.$("#picker .sheet") || this.$("#panel .sheet");
       if (sheet) {
@@ -1095,24 +1100,25 @@ export class Journal {
     <input type="file" id="file" hidden accept="image/png,image/jpeg,image/gif,image/webp,image/avif"></div>
     ${upload && browse ? "" : `<small>${upload ? "" : esc(t("uploadAccess"))} ${browse ? "" : esc(t("browseAccess"))}</small>`}
     ${insert ? `<label class="field">${esc(t("caption"))}<input id="caption" maxlength="160"></label>` : ""}
-    <form class="row path"><label class="field">${esc(t(api.user.role >= 2 ? "localOrWeb" : "local"))}<input name="path" placeholder="${api.user.role >= 2 ? "icons/… · https://…" : "icons/…"}" maxlength="512" required autocomplete="off"></label><button type="submit">${esc(t("use"))}</button></form>
-    <div id="browser"></div></div></section>`;
+    <form class="row path"><label class="field">${esc(t(api.user.role >= 2 ? "localOrWeb" : "local"))}<input name="path" placeholder="${api.user.role >= 2 ? "icons/… · https://…" : "icons/…"}" maxlength="512" required autocomplete="off"></label><button type="submit">${esc(t("use"))}</button></form></div></section>`;
     picker.querySelector(".sheet-body button").focus();
   }
-  async browse(folder) {
-    const { t, api } = this;
-    let data;
+  // Existing files are chosen in Foundry's own file browser, which each host adapts to its
+  // storage. The journal steps aside while it is open and comes back with the form as it was.
+  async browse() {
+    const current = this.insert ? "" : (this.$("#panel [name=image]")?.value ?? "");
+    const focus = this.root.activeElement;
+    this.away = true;
+    this.win.close();
+    let path;
     try {
-      data = await api.browse(folder);
-    } catch {
-      throw Error("noBrowse");
+      path = await this.api.pick(webImage(current) ? "" : current);
+    } finally {
+      this.away = false;
+      this.win.showModal();
+      if (focus?.isConnected) focus.focus({ preventScroll: true });
     }
-    const parent = folder.split("/").slice(0, -1).join("/");
-    this.$("#browser").innerHTML = `<p class="group">${esc(folder || "/")}</p><div class="row tools">
-   ${folder ? btn("browse", t("back"), "arrow-left", "", parent) : ""}
-   ${data.dirs.map((path) => btn("browse", decodeURIComponent(path.split("/").pop()), "folder", "", "" + path)).join("")}</div>
-   <div class="files">${data.files.map((path) => `<button class="swatch" type="button" data-act="relic" data-id="${esc(path)}" title="${esc(path)}">${picture(path, api.route)}</button>`).join("")}</div>`;
-    this.$("#browser").scrollIntoView({ block: "nearest" });
+    if (path) this.choose(path);
   }
   hidePicker() {
     this.$("#picker").hidden = true;
@@ -1132,10 +1138,16 @@ export class Journal {
     this.$("#panel .zoom")?.focus({ preventScroll: true });
   }
   choose(path) {
-    // GMs and trusted players may also use a web image; the GM's check enforces the same rule.
-    const web = remoteImage(path);
-    if (path !== "" && !validImage(path) && !(web && this.api.user.role >= 2))
-      throw Error(web ? "remote" : "invalid");
+    // GMs and trusted players may also type a web address; players only one on the world's own
+    // storage. Addresses the host's upload or file browser returned are the GM's to check.
+    if (path !== "" && !safeImage(path)) throw Error("invalid");
+    if (
+      webImage(path) &&
+      this.api.user.role < 2 &&
+      !this.api.hosted(path) &&
+      !this.api.hosts().includes(originOf(path))
+    )
+      throw Error("remote");
     const caption = this.$("#caption")?.value.replaceAll("]", "");
     if (!this.$("#picker").hidden) this.hidePicker();
     if (this.insert) {
@@ -1290,8 +1302,6 @@ export class Journal {
         return;
       case "zoom":
         return this.zoom(id);
-      case "relic":
-        return this.choose(id);
       case "noImage":
         this.insert = false;
         return this.choose("");
@@ -1301,7 +1311,7 @@ export class Journal {
       case "upload":
         return this.$("#file").click();
       case "browse":
-        return this.browse(id);
+        return this.browse();
       case "bold":
       case "italic":
       case "heading":
