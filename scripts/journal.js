@@ -35,16 +35,6 @@ import {
   swatches,
   tags,
 } from "./render.js";
-import {
-  build,
-  chunks,
-  defaultFolder,
-  dropped,
-  guess,
-  readFiles,
-  survey,
-  targets,
-} from "./import.js";
 import { cropButton, openCropper } from "./cropper.js";
 
 const norm = (v) =>
@@ -135,11 +125,10 @@ export class Journal {
         this.query = event.target.value;
         this.list();
       }
-      if (this.mode !== "import" && event.target.closest("#panel form"))
-        this.dirty = true;
+      if (event.target.closest("#panel form")) this.dirty = true;
     });
     this.win.addEventListener("change", (event) => {
-      const { id, value, files, name } = event.target;
+      const { id, value, files } = event.target;
       if (["filter", "sort"].includes(id)) {
         this[id] = value;
         this.draw();
@@ -163,27 +152,6 @@ export class Journal {
         this.run(async () =>
           this.insert ? this.choose(await api.upload(file)) : openCropper(this, file),
         );
-      }
-      if (["importDir", "importFiles"].includes(id) && files.length)
-        this.run(() =>
-          this.loadFiles(
-            [...files].map((file) => ({
-              file,
-              path: file.webkitRelativePath || file.name,
-            })),
-          ),
-        );
-      if (id === "hidden") {
-        this.imp.hidden = event.target.checked;
-        this.readPlan();
-        this.showImport();
-      }
-      if (name?.startsWith("target:")) {
-        this.readPlan();
-        const row = event.target.closest("tr");
-        row.classList.toggle("off", value === "skip");
-        row.querySelector('input[name^="folder:"]').disabled = value === "skip";
-        this.$("#importSummary").innerHTML = this.planSummary();
       }
     });
     this.win.addEventListener("keydown", (event) => {
@@ -243,11 +211,10 @@ export class Journal {
     });
     this.win.addEventListener("dragend", () => this.endDrag());
     this.win.addEventListener("dragover", (event) => {
-      const target = event.target.closest?.(this.dragging ? "[data-drop]" : ".dropzone");
-      if (!target || (!this.dragging && !event.dataTransfer.types.includes("Files")))
-        return;
+      const target = this.dragging && event.target.closest?.("[data-drop]");
+      if (!target) return;
       event.preventDefault();
-      event.dataTransfer.dropEffect = this.dragging ? "move" : "copy";
+      event.dataTransfer.dropEffect = "move";
       this.root.querySelectorAll(".over").forEach((n) => n !== target && n.classList.remove("over"));
       target.classList.add("over");
     });
@@ -257,16 +224,11 @@ export class Journal {
     });
     this.win.addEventListener("drop", (event) => {
       const id = this.dragging;
-      const target = event.target.closest?.(id ? "[data-drop]" : ".dropzone");
+      const target = id && event.target.closest?.("[data-drop]");
       this.endDrag();
       if (!target) return;
       event.preventDefault();
-      if (id)
-        this.run(() => this.save({ op: "move", ids: [id], folder: target.dataset.drop }));
-      else {
-        const files = dropped(event.dataTransfer);
-        this.run(async () => this.loadFiles(await files));
-      }
+      this.run(() => this.save({ op: "move", ids: [id], folder: target.dataset.drop }));
     });
     // Foundry listens on the window. Shadow DOM retargets input events to the host.
     window.addEventListener(
@@ -557,7 +519,6 @@ export class Journal {
      <p class="lede">${esc(t("about" + kind + (api.user.isGM && kind === "achievement" ? "GM" : "")))}</p>
     </div>
     <div class="row end top-actions">
-     ${api.user.isGM ? btn("import", t("import"), "folder-input", "ghost") : ""}
      ${btn("settings", t("settings"), "settings", "square")}${btn("close", t("close"), "x", "square")}
     </div>
    </header>
@@ -731,7 +692,7 @@ export class Journal {
         : can && !filtered
           ? btn("new", t("new" + kind), "plus", "primary")
           : ""
-  }${api.user.isGM && !filtered && kind !== "achievement" ? btn("import", t("importFrom"), "folder-input", "") : ""}</div></div>`;
+  }</div></div>`;
   }
   card(e) {
     if (e.kind === "achievement") return this.medal(e);
@@ -887,13 +848,12 @@ export class Journal {
    <div class="sheet-head">${backTo ? btn("close", this.t("backTo") + " " + backTo.title, "arrow-left", "square") : ""}<h2>${esc(title)}</h2><div class="row end">${head}${btn("close", this.t("close"), "x", "square")}</div></div>
    <div class="sheet-body">${html}</div></section>`;
     (
-      (mode === "import" ? panel.querySelector(".sheet-body button") : null) ||
       panel.querySelector(".sheet-body input:not([type=hidden]):not([type=file]):enabled") ||
       panel.querySelector(".sheet-head button")
     )?.focus({ preventScroll: true });
   }
-  actions(name = "save", label = "") {
-    return `<div class="row end actions">${btn("close", this.t("cancel"), "", "ghost")}<button class="primary" type="submit">${esc(label || this.t(name))}</button></div>`;
+  actions(name = "save") {
+    return `<div class="row end actions">${btn("close", this.t("cancel"), "", "ghost")}<button class="primary" type="submit">${esc(this.t(name))}</button></div>`;
   }
   edit(e) {
     const { t, api } = this;
@@ -1021,7 +981,7 @@ export class Journal {
           { value: "pt-BR", label: "Português (Brasil)" },
         ],
       })}</div>
-   ${api.user.isGM ? `<div class="stack"><p class="group">${esc(t("gmTools"))}</p>${btn("import", t("importFrom"), "folder-input")}${btn("export", t("export"), "download")}<small>${esc(t("exportHint"))}</small></div>` : ""}`,
+   ${api.user.isGM ? `<div class="stack"><p class="group">${esc(t("gmTools"))}</p>${btn("export", t("export"), "download")}<small>${esc(t("exportHint"))}</small></div>` : ""}`,
       null,
       "narrow",
     );
@@ -1106,169 +1066,10 @@ export class Journal {
     this.dirty = true;
   }
 
-  // Import: Foundry journal exports or this world's journals, mapped to kinds and folders.
-  // Foundry pages already brought in, including map pages merged into a place.
-  imported() {
-    return new Set(this.api.entries().flatMap((e) => [e.source, ...(e.also ?? [])]).filter(Boolean));
-  }
-  importer() {
-    this.imp = { rows: [], problems: [], hidden: false, origin: "", result: null };
-    this.showImport();
-  }
-  showImport() {
-    const { t } = this,
-      imp = this.imp;
-    const sources = this.imported();
-    let html;
-    if (imp.result) {
-      const r = imp.result;
-      html = `<div class="import done"><p class="lede">${esc(t("imported").replace("{n}", r.count))}</p>
-    <ul class="tally-list">${Object.entries(r.kinds).map(([k, n]) => `<li><button type="button" class="link" data-act="goto" data-id="${k}">${icon(glyphs[k])}${esc(t(plural(k)))}</button><b>${n}</b></li>`).join("")}</ul>
-    ${this.importNotes(r.notes)}
-    <div class="row end actions">${btn("close", t("done"), "", "primary")}</div></div>`;
-    } else {
-      const rows = imp.rows;
-      const groups = Map.groupBy(rows, (r) => r.journal.path.join(" / "));
-      html = `<div class="import">
-    <p class="lede">${esc(t("importLede"))}</p>
-    <div class="sources">
-     ${btn("pickDir", t("pickDir"), "folder-open", rows.length ? "" : "primary")}
-     ${btn("pickFiles", t("pickFiles"), "file-json")}
-     ${btn("pickWorld", t("pickWorld"), "library")}
-     <input type="file" id="importDir" webkitdirectory multiple hidden>
-     <input type="file" id="importFiles" accept=".json,application/json" multiple hidden>
-    </div>
-    ${rows.length ? "" : `<div class="dropzone">${icon("folder-input")}<span>${esc(t("dropHere"))}</span><small>${esc(t("dropHint"))}</small></div>`}
-    ${imp.problems.length ? `<p class="warn">${icon("triangle-alert")} ${esc(t("notJournals").replace("{n}", imp.problems.length))}</p>` : ""}
-    ${
-      rows.length
-        ? `<form class="plan">
-     <p class="found">${esc(t("found").replace("{j}", rows.length).replace("{p}", rows.reduce((n, r) => n + r.journal.data.pages.length, 0)))}${imp.origin ? ` · <b>${esc(imp.origin)}</b>` : ""}</p>
-     <table><thead><tr><th>${esc(t("journal"))}</th><th class="num">${esc(t("pages"))}</th><th>${esc(t("importAs"))}</th><th>${esc(t("folder"))}</th></tr></thead>
-     <tbody>${[...groups]
-       .map(
-         ([path, list]) =>
-           `${path ? `<tr class="path"><th colspan="4">${icon("folder")} ${esc(path)}</th></tr>` : ""}${list
-             .map((r) => {
-               const i = rows.indexOf(r);
-               const s = survey(r.journal, sources, imp.hidden);
-               const off = r.kind === "skip";
-               return `<tr class="${off ? "off" : ""}"><td><b>${esc(r.journal.name)}</b>${s.already ? `<small>${esc(t("already").replace("{n}", s.already))}</small>` : ""}${s.hidden && !imp.hidden ? `<small>${esc(t("hiddenPages").replace("{n}", s.hidden))}</small>` : ""}</td>
-            <td class="num">${s.count}</td>
-            <td>${menu({
-              name: "target:" + i,
-              label: `${t("importAs")}: ${r.journal.name}`,
-              value: r.kind,
-              cls: "wide",
-              items: targets.map((k) => ({
-                value: k,
-                label: k === "skip" ? t("skip") : t(plural(k)),
-                icon: k === "skip" ? "ban" : glyphs[k],
-                tone: k === "skip" ? "skip" : "",
-              })),
-            })}</td>
-            <td><input name="folder:${i}" value="${esc(r.folder)}" maxlength="60" placeholder="${esc(t("unfiled"))}" aria-label="${esc(t("folder"))}: ${esc(r.journal.name)}" ${off ? "disabled" : ""}></td></tr>`;
-             })
-             .join("")}`,
-       )
-       .join("")}</tbody></table>
-     <label class="check"><input type="checkbox" id="hidden" ${imp.hidden ? "checked" : ""}>${esc(t("includeHidden"))}</label>
-     <p class="summary" id="importSummary">${this.planSummary()}</p>
-     ${this.actions("", t("importNow"))}
-    </form>`
-        : ""
-    }</div>`;
-    }
-    this.panel("import", t("importTitle"), html, null, "wide import-sheet");
-  }
-  readPlan() {
-    const form = this.$("#panel form.plan");
-    if (!form) return;
-    const data = new FormData(form);
-    this.imp.rows.forEach((r, i) => {
-      r.kind = data.get("target:" + i) ?? r.kind;
-      if (data.has("folder:" + i)) r.folder = data.get("folder:" + i);
-    });
-  }
-  planSummary() {
-    const { t } = this;
-    const sources = this.imported();
-    const counts = {};
-    for (const r of this.imp.rows)
-      if (r.kind !== "skip")
-        counts[r.kind] = (counts[r.kind] ?? 0) + survey(r.journal, sources, this.imp.hidden).count;
-    const parts = Object.entries(counts)
-      .filter(([, n]) => n)
-      .map(([k, n]) => `<b>${n}</b> ${esc(t(plural(k)))}`);
-    return parts.length ? esc(t("willCreate")) + " " + parts.join(", ") : esc(t("nothingSelected"));
-  }
-  importNotes(n) {
-    const { t } = this;
-    const lines = [
-      n.already && t("noteAlready").replace("{n}", n.already),
-      n.hidden && t("noteHidden").replace("{n}", n.hidden),
-      n.skipped && t("noteSkipped").replace("{n}", n.skipped),
-      n.truncated && t("noteTruncated").replace("{n}", n.truncated),
-      n.dropped.length && t("noteDropped").replace("{n}", n.dropped.length),
-    ].filter(Boolean);
-    return lines.length
-      ? `<ul class="notes">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>${n.dropped.length ? `<details><summary>${esc(t("droppedList"))}</summary><ul class="paths">${n.dropped.slice(0, 50).map((p) => `<li>${esc(p)}</li>`).join("")}</ul></details>` : ""}`
-      : "";
-  }
-  async loadFiles(items) {
-    const { journals, problems } = await readFiles(items);
-    this.imp.problems = problems;
-    const root = items.find((x) => x.path.includes("/"))?.path.split("/")[0] ?? "";
-    this.loadJournals(journals, root);
-  }
-  loadJournals(journals, origin) {
-    if (!journals.length) {
-      this.showImport();
-      throw Error("noJournals");
-    }
-    const collate = (a, b) => a.localeCompare(b, this.api.locale(), { numeric: true });
-    this.imp.origin = origin;
-    this.imp.rows = journals
-      .map((journal) => ({ journal, kind: guess(journal.name), folder: defaultFolder(journal.name) }))
-      .sort(
-        (a, b) =>
-          collate(a.journal.path.join("/"), b.journal.path.join("/")) ||
-          collate(a.journal.name, b.journal.name),
-      );
-    this.showImport();
-  }
-  async runImport() {
-    const { t, api } = this;
-    this.readPlan();
-    const sources = this.imported();
-    const request = build(
-      this.imp.rows
-        .filter((r) => r.kind !== "skip")
-        .map((r) => ({ journal: r.journal, kind: r.kind, folder: r.folder.trim() })),
-      sources,
-      { hidden: this.imp.hidden, markers: t("pointsOfInterest") },
-    );
-    if (!request.data.length) throw Error("nothingToImport");
-    const parts = chunks(request);
-    this.saving = true;
-    for (const [i, part] of parts.entries()) {
-      this.$("#pending").textContent = t("importing")
-        .replace("{i}", i + 1)
-        .replace("{n}", parts.length);
-      await api.send(part);
-    }
-    const kinds = {};
-    for (const x of request.data) kinds[x.kind] = (kinds[x.kind] ?? 0) + 1;
-    this.imp.result = { count: request.data.length, kinds, notes: request.notes };
-    this.showImport();
-    this.draw();
-  }
-
   async submit(form) {
     const data = new FormData(form);
     if (form.closest("#picker")) return this.choose(data.get("path"));
     const id = this.active;
-    if (this.mode === "import") return this.runImport();
     if (this.mode === "folder") {
       const folder = this.editFolder;
       await this.save(
@@ -1312,20 +1113,6 @@ export class Journal {
         return this.back();
       case "settings":
         return this.settings();
-      case "import":
-        return this.importer();
-      case "pickDir":
-        return this.$("#importDir").click();
-      case "pickFiles":
-        return this.$("#importFiles").click();
-      case "pickWorld":
-        this.imp.problems = [];
-        return this.loadJournals(api.journals(), t("thisWorld"));
-      case "goto":
-        this.kind = id;
-        this.reset();
-        this.clear();
-        return;
       case "kind":
         this.$("#page").scrollTop = 0;
         // The selected kind's own entry in the index means "all its folders".

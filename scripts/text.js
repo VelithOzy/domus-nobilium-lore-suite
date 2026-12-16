@@ -211,7 +211,6 @@ const labels = {
   create: ["Create", "Criar"],
   cancel: ["Cancel", "Cancelar"],
   close: ["Close", "Fechar"],
-  done: ["Done", "Concluir"],
   backTo: ["Back to", "Voltar para"],
   remove: ["Delete", "Excluir"],
   sure: ["Delete this permanently?", "Excluir permanentemente?"],
@@ -300,84 +299,6 @@ const labels = {
   removeFolderSure: [
     "Delete this folder? Its entries stay, without a folder.",
     "Excluir esta pasta? Os registros continuam, sem pasta.",
-  ],
-  import: ["Import", "Importar"],
-  importFrom: ["Import Foundry journals", "Importar diários do Foundry"],
-  importTitle: ["Import journals", "Importar diários"],
-  importLede: [
-    "Bring in journal pages written in Foundry, including Simple Quest pages. Choose the exported folder as it is, or read the journals already in this world. Nothing is saved until you confirm.",
-    "Traga páginas de diário escritas no Foundry, inclusive as do Simple Quest. Escolha a pasta exportada do jeito que está ou leia os diários que já estão neste mundo. Nada é salvo antes de você confirmar.",
-  ],
-  pickDir: ["Choose exported folder", "Escolher pasta exportada"],
-  pickFiles: ["Choose JSON files", "Escolher arquivos JSON"],
-  pickWorld: ["Read this world's journals", "Ler diários deste mundo"],
-  thisWorld: ["This world", "Este mundo"],
-  dropHere: ["Or drop the folder here", "Ou solte a pasta aqui"],
-  dropHint: [
-    "Use Foundry's Export Data on each journal. Subfolders become rows below.",
-    "Use “Exportar dados” do Foundry em cada diário. As subpastas viram linhas abaixo.",
-  ],
-  notJournals: [
-    "Files left out because they aren't Foundry journal exports: {n}",
-    "Arquivos deixados de fora por não serem diários exportados do Foundry: {n}",
-  ],
-  found: ["Journals: {j} · Pages: {p}", "Diários: {j} · Páginas: {p}"],
-  journal: ["Journal", "Diário"],
-  pages: ["Pages", "Páginas"],
-  importAs: ["Import as", "Importar como"],
-  skip: ["Don't import", "Não importar"],
-  already: [
-    "Already imported: {n}",
-    "Já importadas: {n}",
-  ],
-  hiddenPages: [
-    "Hidden from players: {n}",
-    "Ocultas dos jogadores: {n}",
-  ],
-  includeHidden: [
-    "Include pages players can't see in Foundry",
-    "Incluir páginas que os jogadores não veem no Foundry",
-  ],
-  willCreate: ["Will create up to", "Serão criados até"],
-  nothingSelected: [
-    "Pick where at least one journal goes.",
-    "Escolha o destino de pelo menos um diário.",
-  ],
-  importNow: ["Import", "Importar"],
-  importing: ["Importing {i} of {n}…", "Importando {i} de {n}…"],
-  imported: [
-    "Import finished. Entries created: {n}.",
-    "Importação concluída. Registros criados: {n}.",
-  ],
-  noteAlready: [
-    "Already imported, skipped: {n}",
-    "Já importadas, puladas: {n}",
-  ],
-  noteHidden: [
-    "Hidden from players, left out: {n}",
-    "Ocultas dos jogadores, deixadas de fora: {n}",
-  ],
-  noteSkipped: [
-    "Pages with no text or image: {n}",
-    "Páginas sem texto nem imagem: {n}",
-  ],
-  noteTruncated: [
-    "Texts shortened to fit: {n}",
-    "Textos encurtados para caber: {n}",
-  ],
-  noteDropped: [
-    "Images with addresses that can't be shown here: {n}",
-    "Imagens com endereços que não podem ser exibidos aqui: {n}",
-  ],
-  pointsOfInterest: ["Points of interest", "Pontos de interesse"],
-  droppedList: ["Show image addresses", "Ver endereços das imagens"],
-  nothingToImport: [
-    "Nothing new to import with these choices.",
-    "Nada novo para importar com essas escolhas.",
-  ],
-  noJournals: [
-    "No Foundry journals found there.",
-    "Nenhum diário do Foundry encontrado aí.",
   ],
   forbidden: [
     "You don't have permission to do that.",

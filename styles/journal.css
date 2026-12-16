@@ -589,8 +589,7 @@ h1 {
   min-width: 0;
   max-width: 100%;
 }
-.field > .menu,
-.menu.wide {
+.field > .menu {
   display: flex;
   width: 100%;
 }
@@ -775,9 +774,6 @@ h1 {
 }
 .mark.cold {
   color: var(--cold);
-}
-.mark.skip {
-  color: var(--faint);
 }
 
 /* Achievements: roster, medals and portraits */
@@ -2004,157 +2000,6 @@ dd {
   right: 14px;
 }
 
-/* Import */
-.import-sheet {
-  width: min(96vw, 1020px) !important;
-}
-.import {
-  display: grid;
-  gap: 16px;
-}
-.import .lede {
-  margin: 0;
-}
-.sources {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.dropzone {
-  display: grid;
-  justify-items: center;
-  gap: 6px;
-  padding: 36px 20px;
-  border: 1px dashed #5a4c44;
-  border-radius: 6px;
-  text-align: center;
-  color: var(--muted);
-}
-.dropzone svg {
-  width: 34px;
-  height: 34px;
-  color: var(--gold);
-}
-.dropzone span {
-  font-weight: 600;
-  color: var(--text);
-}
-.dropzone small {
-  max-width: 56ch;
-  color: var(--faint);
-}
-.dropzone.over {
-  border-color: var(--gold);
-  background: var(--gilt-bg);
-}
-.warn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #f3c98a;
-}
-.plan {
-  display: grid;
-  gap: 14px;
-}
-.found {
-  color: var(--muted);
-}
-.plan table {
-  width: 100%;
-  border-collapse: collapse;
-}
-.plan th {
-  padding: 8px;
-  border-bottom: 1px solid var(--rule);
-  text-align: left;
-  font: 600 11.5px/1.2 var(--base);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--faint);
-}
-.plan td {
-  padding: 8px;
-  border-bottom: 1px solid var(--rule-soft);
-  vertical-align: middle;
-}
-.plan td b {
-  display: block;
-  font-weight: 600;
-}
-.plan td small {
-  display: block;
-  font-size: 13px;
-  color: var(--faint);
-}
-.plan td select,
-.plan td input {
-  width: 100%;
-}
-.plan .num {
-  width: 72px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.plan tr.path th {
-  padding-top: 18px;
-  font: 600 14px var(--base);
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--gold);
-}
-.plan tr.path svg {
-  width: 15px;
-  height: 15px;
-}
-.plan tr.off td:first-child,
-.plan tr.off td.num {
-  opacity: 0.5;
-}
-.summary {
-  color: var(--muted);
-}
-.summary b {
-  color: var(--text);
-}
-.tally-list {
-  display: grid;
-  gap: 6px;
-  padding: 0;
-  list-style: none;
-}
-.tally-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  max-width: 360px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--rule-soft);
-}
-.tally-list .link {
-  display: inline-flex;
-  gap: 8px;
-  align-items: center;
-}
-.notes {
-  display: grid;
-  gap: 4px;
-  padding-left: 1.2em;
-  color: var(--muted);
-}
-details {
-  color: var(--muted);
-}
-summary {
-  cursor: pointer;
-  color: var(--gold);
-}
-.paths {
-  margin-top: 8px;
-  font: 13px/1.5 ui-monospace, monospace;
-  color: var(--faint);
-}
-
 /* Notifications */
 .alerts {
   position: fixed;
@@ -2370,28 +2215,6 @@ dialog[aria-busy="true"] button {
   .swatches,
   .files {
     grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-  .plan thead {
-    display: none;
-  }
-  .plan tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 6px 10px;
-    padding: 10px 0;
-    border-bottom: 1px solid var(--rule-soft);
-  }
-  .plan td {
-    padding: 0;
-    border: 0;
-  }
-  .plan td:nth-child(3),
-  .plan td:nth-child(4) {
-    grid-column: 1/-1;
-  }
-  .plan tr.path {
-    display: block;
-    border: 0;
   }
   .alerts {
     bottom: 18px;
