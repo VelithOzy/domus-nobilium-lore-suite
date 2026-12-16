@@ -1,0 +1,251 @@
+/* Image cropper: frames a picture the way its entry will show it. */
+#cropper {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: grid;
+  place-items: center;
+  padding: 2dvh 2vw;
+  background: rgba(8, 6, 9, 0.8);
+}
+.sheet.crop-sheet {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(96vw, 980px);
+}
+.crop-sheet .sheet-body {
+  grid-template-columns: minmax(0, 1fr) 300px;
+  align-items: start;
+  gap: 16px 24px;
+}
+.crop-main {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* The stage: the picture moves under a fixed window the shape of the card. */
+.crop-stage {
+  position: relative;
+  height: clamp(260px, 60dvh, 580px);
+  overflow: hidden;
+  border-radius: var(--r);
+  background: #0c0a0d;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.crop-stage.dragging {
+  cursor: grabbing;
+}
+.crop-stage.moving img.crop-img {
+  will-change: transform;
+}
+img.crop-img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  max-height: none;
+  object-fit: fill;
+  transform-origin: 0 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.crop-window {
+  position: absolute;
+  border-radius: 3px;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 1px rgba(241, 210, 147, 0.9),
+    0 0 0 100vmax rgba(10, 8, 11, 0.72);
+}
+.crop-window.round {
+  border-radius: 50%;
+}
+/* Thirds while dragging, to help place a face or a horizon. */
+.crop-window::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity 0.15s;
+  --line: rgba(241, 210, 147, 0.38);
+  background:
+    linear-gradient(
+      to right,
+      transparent calc(100% / 3 - 0.5px),
+      var(--line) 0 calc(100% / 3 + 0.5px),
+      transparent 0 calc(200% / 3 - 0.5px),
+      var(--line) 0 calc(200% / 3 + 0.5px),
+      transparent 0
+    ),
+    linear-gradient(
+      to bottom,
+      transparent calc(100% / 3 - 0.5px),
+      var(--line) 0 calc(100% / 3 + 0.5px),
+      transparent 0 calc(200% / 3 - 0.5px),
+      var(--line) 0 calc(200% / 3 + 0.5px),
+      transparent 0
+    );
+}
+.crop-stage.dragging .crop-window::after {
+  opacity: 1;
+}
+.crop-zoom {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.crop-zoom input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  margin: 0 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  accent-color: var(--gold);
+  cursor: pointer;
+}
+.crop-pct {
+  min-width: 5ch;
+  margin-right: 4px;
+  font: 600 13px/1 var(--base);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--muted);
+}
+
+/* Preview: the real card classes, at their real size. */
+.crop-side {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+.crop-previews {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 14px;
+}
+.crop-previews .hit {
+  cursor: default;
+}
+.crop-card.gallery,
+.crop-card.medals {
+  grid-template-columns: minmax(0, 1fr);
+  width: 172px;
+}
+.crop-card.faction,
+.crop-card.pantheon {
+  width: 190px;
+}
+.crop-card.place,
+.crop-card.medals {
+  width: 100%;
+}
+.crop-round {
+  position: relative;
+  display: block;
+  width: 89%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 50%;
+}
+.crop-page {
+  display: grid;
+  gap: 6px;
+  width: 96px;
+}
+.crop-page figcaption {
+  font: 600 11.5px/1.3 var(--base);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.crop-help {
+  display: grid;
+  gap: 8px;
+}
+.crop-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.crop-hint svg {
+  margin-top: 1px;
+  color: var(--faint);
+}
+.crop-keys {
+  font-size: 13px;
+  color: var(--faint);
+}
+.crop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px 14px;
+  border-top: 1px solid var(--rule-soft);
+}
+.crop-actions .primary {
+  min-width: 150px;
+}
+.crop-open {
+  margin-top: -2px;
+}
+@media (pointer: coarse) {
+  .crop-keys {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .crop-sheet .sheet-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .crop-stage {
+    height: clamp(200px, 42dvh, 440px);
+  }
+  /* The hints sit beside a narrow card and wrap under a wide one. */
+  .crop-side {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 10px 16px;
+  }
+  .crop-side .group {
+    flex: 1 1 100%;
+  }
+  .crop-help {
+    flex: 1 1 150px;
+  }
+  .crop-card.gallery {
+    width: 136px;
+  }
+  .crop-card.place {
+    width: min(100%, 300px);
+  }
+  .crop-page {
+    width: 84px;
+  }
+  .crop-actions {
+    padding: 10px 14px 12px;
+  }
+  .crop-actions .skip {
+    order: 1;
+    flex: 1 1 100%;
+  }
+  .crop-actions .spacer {
+    display: none;
+  }
+  .crop-actions .ghost:not(.skip),
+  .crop-actions .primary {
+    flex: 1;
+    min-width: 0;
+  }
+}

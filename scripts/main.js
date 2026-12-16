@@ -1,28 +1,54 @@
-import { ID, change, validImage } from "./model.js";
+import { ID, change, kinds, validImage } from "./model.js";
 import { Journal } from "./journal.js";
 import { translate } from "./text.js";
 
 let journal,
+  refreshing,
   queue = Promise.resolve();
 const pending = new Map();
-const entries = () => game.settings.get(ID, "journal").entries;
+// Each kind lives in its own world setting, so a vote doesn't resend every prelude.
+// Version 1 kept everything in "journal". Those entries are read until their kind is next saved.
+const shard = (kind) => (kind === "achievement" ? "journal" : "entries-" + kind);
+const setting = (key) => game.settings.get(ID, key) ?? {};
+function state() {
+  const byId = new Map();
+  for (const kind of kinds)
+    for (const e of setting(shard(kind)).entries ?? [])
+      if (e.kind === kind) byId.set(e.id, e);
+  for (const e of setting("journal").entries ?? [])
+    if (!byId.has(e.id)) byId.set(e.id, e);
+  return { entries: [...byId.values()], folders: setting("folders").folders ?? [] };
+}
+const entries = () => state().entries;
+const folders = () => setting("folders").folders ?? [];
 const users = () => game.users.contents;
 const language = () => game.settings.get(ID, "language");
 const route = (path) => foundry.utils.getRoute(path);
 const picker = () => foundry.applications.apps.FilePicker;
 const currentGM = () => game.users.activeGM?.id === game.user.id;
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 function write(action, actorId) {
   const job = queue.then(async () => {
     if (!currentGM()) throw Error("offline");
-    const updated = change(
-      entries(),
+    const next = change(
+      state(),
       action,
       game.users.get(actorId),
       users(),
       () => foundry.utils.randomID(),
     );
-    await game.settings.set(ID, "journal", { entries: updated });
+    if (!same(next.folders, folders()))
+      await game.settings.set(ID, "folders", { folders: next.folders });
+    for (const kind of kinds) {
+      if (kind === "achievement") continue;
+      const list = next.entries.filter((e) => e.kind === kind);
+      if (!same(list, setting(shard(kind)).entries ?? []))
+        await game.settings.set(ID, shard(kind), { entries: list });
+    }
+    const achievements = next.entries.filter((e) => e.kind === "achievement");
+    if (!same(achievements, setting("journal").entries ?? []))
+      await game.settings.set(ID, "journal", { entries: achievements });
   });
   queue = job.catch(() => {});
   return job;
@@ -62,7 +88,7 @@ Hooks.on("updateUser", (doc, changed, options, sender) => {
     .catch(console.error);
 });
 function errorCode(err) {
-  return ["invalid", "missing", "forbidden", "offline", "stale"].includes(
+  return ["invalid", "missing", "forbidden", "offline", "stale", "exists", "remote"].includes(
     err.message,
   )
     ? err.message
@@ -114,16 +140,46 @@ async function browse(folder) {
   const { dirs, files } = await picker().browse("data", folder);
   return { dirs, files: files.filter(validImage) };
 }
+// Journals in this world, with the names of the folders that hold them.
+function journals() {
+  if (!game.user.isGM) return [];
+  const path = (folder) => {
+    const out = [];
+    for (let f = folder; f && out.length < 8; f = f.folder) out.unshift(f.name);
+    return out;
+  };
+  return game.journal.contents.map((j) => ({
+    key: j.uuid,
+    uuid: j.uuid,
+    name: j.name,
+    path: path(j.folder),
+    data: j.toObject(),
+  }));
+}
+// The assigned character's portrait, else the account avatar. Foundry's placeholder shows initials instead.
+function face(user) {
+  const src = user.character?.img || user.avatar || "";
+  return /mystery-man|default-icons/.test(src) ? "" : src;
+}
+function tint(user) {
+  const css = user.color?.css ?? String(user.color ?? "");
+  return /^#[0-9a-f]{6}$/i.test(css) ? css : "#8a7a66";
+}
 
 Hooks.once("init", () => {
   const pt = game.i18n.lang?.startsWith("pt");
-  game.settings.register(ID, "journal", {
-    scope: "world",
-    config: false,
-    type: Object,
-    default: { entries: [] },
-    onChange: () => journal?.refresh(),
-  });
+  const refresh = () => {
+    clearTimeout(refreshing);
+    refreshing = setTimeout(() => journal?.refresh(), 20);
+  };
+  for (const key of ["journal", "folders", ...kinds.filter((k) => k !== "achievement").map(shard)])
+    game.settings.register(ID, key, {
+      scope: "world",
+      config: false,
+      type: Object,
+      default: key === "folders" ? { folders: [] } : { entries: [] },
+      onChange: refresh,
+    });
   game.settings.register(ID, "language", {
     name: pt ? "Idioma do Domus Nobilium" : "Domus Nobilium language",
     scope: "user",
@@ -155,6 +211,10 @@ Hooks.once("ready", () => {
     online: () => Boolean(game.users.activeGM),
     users,
     entries,
+    folders,
+    journals,
+    face,
+    tint,
     route,
     send,
     upload,
@@ -167,6 +227,10 @@ Hooks.once("ready", () => {
   };
   journal = new Journal(api);
   Hooks.on("userConnected", () => journal.refresh());
+  Hooks.on("updateUser", (doc, changed) => {
+    if ("character" in changed || "avatar" in changed || "color" in changed)
+      journal.refresh();
+  });
   game.modules.get(ID).api = {
     open: () => journal.open(),
     toggle: () => journal.toggle(),

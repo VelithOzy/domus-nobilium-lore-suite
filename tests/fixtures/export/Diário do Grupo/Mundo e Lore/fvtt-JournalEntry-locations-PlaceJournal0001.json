@@ -1,0 +1,36 @@
+{
+ "name": "Locations",
+ "folder": "abc",
+ "ownership": {
+  "default": 2
+ },
+ "flags": {},
+ "categories": [],
+ "pages": [
+  {
+   "_id": "PortoCinza000001",
+   "name": "Porto Cinza",
+   "type": "text",
+   "sort": 0,
+   "ownership": {
+    "default": -1
+   },
+   "title": {
+    "show": true,
+    "level": 1
+   },
+   "text": {
+    "content": "<p><strong>Região:</strong> Costa Cinza</p><p>Cidade de neblina.</p><h2>Na campanha</h2><ul><li>O grupo chegou de barco.</li></ul>",
+    "format": 1
+   },
+   "flags": {}
+  }
+ ],
+ "_stats": {
+  "exportSource": {
+   "uuid": "JournalEntry.PlaceJournal0001",
+   "worldId": "test",
+   "coreVersion": "14.371"
+  }
+ }
+}

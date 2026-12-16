@@ -1,0 +1,54 @@
+{
+ "name": "NPCs",
+ "folder": "abc",
+ "ownership": {
+  "default": 2
+ },
+ "flags": {},
+ "categories": [],
+ "pages": [
+  {
+   "_id": "YaraVenn00000001",
+   "name": "Yara Venn (💀)",
+   "type": "text",
+   "sort": 100,
+   "ownership": {
+    "default": -1
+   },
+   "title": {
+    "show": true,
+    "level": 1
+   },
+   "text": {
+    "content": "<table style=\"width:100%\"><tbody><tr><td style=\"width:70%;padding:2rem\"><p><strong style=\"font-size:1.2em\">Informações</strong></p><p>Comandou o porto por <em>vinte</em> anos. Serviu à @UUID[JournalEntry.OrgJournal00001.JournalEntryPage.OrdemBrasa000001]{Ordem da Brasa}.</p><section class=\"secret\"><p>GM only: she faked her death.</p></section><p><strong style=\"font-size:1.2em\">Conexões Pessoais</strong></p><p>Irmã de um contrabandista.</p></td><td style=\"width:30%\"><img style=\"-webkit-mask-image:url('modules/simple-quest/assets/mask/mask1.webp')\" src=\"worlds/test/yara.webp\" /><article style=\"background:#ffffff0d\"><p><strong>Nome</strong></p><p>Yara Venn</p><p><strong>Idade</strong></p><p>41</p><p><strong>Raça</strong></p><p>Humana</p><p><strong>Facção</strong></p><p>Ordem da Brasa</p><p><strong>Ocupação</strong></p><p>Capitã do porto</p></article></td></tr></tbody></table>",
+    "format": 1
+   },
+   "flags": {}
+  },
+  {
+   "_id": "Hidden0000000001",
+   "name": "Informante secreto",
+   "type": "text",
+   "sort": 200,
+   "ownership": {
+    "default": 0
+   },
+   "title": {
+    "show": true,
+    "level": 1
+   },
+   "text": {
+    "content": "<p>Should not leave Foundry.</p>",
+    "format": 1
+   },
+   "flags": {}
+  }
+ ],
+ "_stats": {
+  "exportSource": {
+   "uuid": "JournalEntry.NpcJournal00001",
+   "worldId": "test",
+   "coreVersion": "14.371"
+  }
+ }
+}
