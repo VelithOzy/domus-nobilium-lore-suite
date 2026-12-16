@@ -1547,6 +1547,19 @@ button.face:focus-visible {
 .hint {
   color: var(--faint);
 }
+.locked {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: -8px;
+  font-size: 14px;
+  color: var(--faint);
+}
+.locked svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
 
 /* Reading */
 .reading {
@@ -1918,6 +1931,14 @@ dd {
 .form-grid.prelude .fields > .field:not(.title),
 .form-grid.chronicle .fields > .field:not(.title) {
   grid-column: auto;
+}
+/* A hint under one control must not stretch the one beside it. */
+.fields > .field {
+  align-content: start;
+}
+.pick-author .hint {
+  font: 400 13px/1.4 var(--base);
+  letter-spacing: 0;
 }
 .fields .row {
   align-items: end;

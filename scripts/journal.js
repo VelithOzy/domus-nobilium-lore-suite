@@ -4,6 +4,7 @@ import {
   filed,
   mayCreate,
   mayEdit,
+  mayAuthor,
   mayFolder,
   relic,
   relations,
@@ -904,8 +905,16 @@ export class Journal {
           selected: ["all", "none"].includes(this.folder) ? "" : this.folder,
         })
       : null;
-    const authors =
-      api.user.isGM && e ? api.users().filter((u) => u.role >= 1) : null;
+    // GMs choose the author, new or existing: they and the author are who may edit it.
+    const authors = api.user.isGM
+      ? Object.assign(
+          api.users().filter((u) => mayAuthor(u, kind)),
+          { selected: e?.author ?? api.user.id },
+        )
+      : null;
+    // An author whose account is gone stays chosen until the GM picks someone else.
+    if (authors && !authors.some((u) => u.id === authors.selected))
+      authors.push({ id: authors.selected, name: this.name(authors.selected) });
     this.panel(
       "edit",
       e ? t("editing") + " " + e.title : t("new" + kind),
@@ -950,6 +959,16 @@ export class Journal {
             ],
           })}</div>`
         : "";
+    // Everyone who may not change a prelude is told who may.
+    const owner = api.users().find((u) => u.id === e.author);
+    const locked =
+      e.kind === "prelude" && !can
+        ? `<p class="locked">${icon("lock")}<span>${esc(
+            owner && !owner.isGM && mayEdit(owner, e)
+              ? t("readOnly").replace("{author}", owner.name)
+              : t("readOnlyGM"),
+          )}</span></p>`
+        : "";
     let html, cls;
     if (e.kind === "achievement") {
       cls = "trophy";
@@ -977,7 +996,7 @@ export class Journal {
     } else {
       cls = "reading-sheet";
       html = `<article class="reading">
-    ${byline}
+    ${byline}${locked}
     ${e.kind === "theory" ? `<div class="row">${tags(e, t)}</div>` : ""}
     ${e.kind === "theory" && heats.includes(e.heat) ? `<p class="heat-note ${e.heat}">${icon(heatGlyphs[e.heat])}<b>${esc(t(e.heat))}</b><span>${esc(t(e.heat + "Hint"))}</span></p>` : ""}
     <div class="prose">${prose(e.body, api.route, this.resolve)}</div>
@@ -1379,6 +1398,12 @@ export class Journal {
           })),
         });
       case "edit":
+        if (!e) throw Error("missing");
+        // A page drawn before the author changed may still show the button.
+        if (!mayEdit(api.user, e)) {
+          this.detail(e);
+          throw Error("forbidden");
+        }
         return this.edit(e);
       case "detail":
         return e && this.detail(e, true);

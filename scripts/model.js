@@ -137,6 +137,9 @@ const extras = (kind) =>
       ? { votes: [], comments: [], status: "open", heat: "" }
       : {};
 const same = (a, b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
+// Who may be named author of an entry: an account whose role still lets it write that kind,
+// so that being the author always means being able to edit.
+export const mayAuthor = (user, kind) => Boolean(user) && mayCreate(user, kind);
 
 // Only called on the elected GM. Identity and time come from Foundry, never the request.
 export function change(state, action, user, users, uuid, now = Date.now()) {
@@ -178,9 +181,16 @@ export function change(state, action, user, users, uuid, now = Date.now()) {
     return value;
   };
   switch (action.op) {
-    case "create":
+    case "create": {
       create(action.kind, action.data);
+      // GMs may write an entry in someone else's name. Anyone else's choice is ignored.
+      const author = action.data.author;
+      if (user.isGM && author && author !== user.id) {
+        requireThat(mayAuthor(users.find((u) => u.id === author), action.kind));
+        entries[0].author = author;
+      }
       break;
+    }
     case "starter":
       requireThat(
         user.isGM && !entries.some((x) => x.kind === "achievement"),
@@ -280,7 +290,7 @@ export function change(state, action, user, users, uuid, now = Date.now()) {
             e.folder = folderFor(e.kind, action.data.folder);
           const author = action.data?.author;
           if (user.isGM && author && author !== e.author) {
-            requireThat(users.some((u) => u.id === author && u.role >= 1));
+            requireThat(mayAuthor(users.find((u) => u.id === author), e.kind));
             e.author = author;
           }
           e.revision++;
