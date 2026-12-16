@@ -218,6 +218,13 @@ const labels = {
   settings: ["Settings", "Configurações"],
   language: ["Language", "Idioma"],
   auto: ["Follow Foundry", "Usar idioma do Foundry"],
+  readingFont: ["Reading font", "Fonte de leitura"],
+  fontSerif: ["Serif (Literata)", "Serifada (Literata)"],
+  fontSans: ["Sans-serif (Source Sans 3)", "Sem serifa (Source Sans 3)"],
+  textSize: ["Text size", "Tamanho do texto"],
+  sizeNormal: ["Normal", "Normal"],
+  sizeLarge: ["Large", "Grande"],
+  sizeXlarge: ["Extra large", "Muito grande"],
   gmTools: ["GM tools", "Ferramentas do mestre"],
   export: ["Download journal backup", "Baixar cópia do diário"],
   exportHint: [

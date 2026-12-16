@@ -78,12 +78,12 @@ export class Journal {
       true,
     );
     for (const [family, weight, style = "normal"] of [
-      ["cinzel", 600],
       ["source-sans-3", 400],
+      ["source-sans-3", 400, "italic"],
       ["source-sans-3", 600],
-      ["eb-garamond", 400],
-      ["eb-garamond", 400, "italic"],
-      ["eb-garamond", 600],
+      ["literata", 400],
+      ["literata", 400, "italic"],
+      ["literata", 600],
     ]) {
       const font = new FontFace(
         "dn-" + family,
@@ -140,6 +140,11 @@ export class Journal {
           await api.setLanguage(value);
           this.settings();
           this.draw();
+        });
+      if (id === "readingFont" || id === "textSize")
+        this.run(async () => {
+          await api.setPreference(id, value);
+          this.applyReading();
         });
       if (id === "move")
         this.run(() =>
@@ -427,7 +432,14 @@ export class Journal {
     this.root.querySelectorAll(".alerts")[this.win.open ? 0 : 1].append(node);
     setTimeout(() => node.remove(), path ? 6500 : 3500);
   }
+  // Reading preferences live on the host, so the stylesheet applies them without a redraw.
+  applyReading() {
+    const host = this.root.host;
+    host.dataset.readingFont = this.api.preference("readingFont");
+    host.dataset.textSize = this.api.preference("textSize");
+  }
   refresh() {
+    this.applyReading();
     const seen = new Set(this.read("seen"));
     for (const e of this.api.entries()) {
       if (e.kind !== "achievement") continue;
@@ -998,6 +1010,25 @@ export class Journal {
           { value: "auto", label: t("auto") },
           { value: "en", label: "English" },
           { value: "pt-BR", label: "Português (Brasil)" },
+        ],
+      })}</div>
+   <div class="field"><span>${esc(t("readingFont"))}</span>${menu({
+        id: "readingFont",
+        label: t("readingFont"),
+        value: api.preference("readingFont"),
+        items: [
+          { value: "serif", label: t("fontSerif") },
+          { value: "sans", label: t("fontSans") },
+        ],
+      })}</div>
+   <div class="field"><span>${esc(t("textSize"))}</span>${menu({
+        id: "textSize",
+        label: t("textSize"),
+        value: api.preference("textSize"),
+        items: [
+          { value: "normal", label: t("sizeNormal") },
+          { value: "large", label: t("sizeLarge") },
+          { value: "xlarge", label: t("sizeXlarge") },
         ],
       })}</div>
    ${api.user.isGM ? `<div class="stack"><p class="group">${esc(t("gmTools"))}</p>${btn("export", t("export"), "download")}<small>${esc(t("exportHint"))}</small></div>` : ""}`,
