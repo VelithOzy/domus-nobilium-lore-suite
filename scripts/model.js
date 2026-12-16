@@ -13,7 +13,8 @@ export const fields = {
   achievement: ["subtitle"],
   npc: ["occupation", "affiliation", "location", "motive", "notes"],
   faction: ["leader", "base", "goals", "allies", "rivals", "notes"],
-  pantheon: ["deities", "domains", "symbols", "rites", "temples", "notes"],
+  // One god or entity per entry; its folder is its pantheon.
+  pantheon: ["epithet", "domains", "symbols", "rites", "temples", "notes"],
   place: ["region", "notes"],
   theory: ["body"],
   prelude: ["body"],
@@ -82,6 +83,14 @@ export function remoteImage(path) {
   }
 }
 export const anyImage = (path) => validImage(path) || remoteImage(path);
+// Entries written before a pantheon became one god or entity may still hold a "deities"
+// text. The editor puts it at the top of the notes, under a heading, until the notes hold it.
+export function carry(e, heading) {
+  const old = typeof e?.deities === "string" ? e.deities.trim() : "";
+  const notes = e?.notes ?? "";
+  if (!old || notes.includes(old)) return notes;
+  return `## ${heading}\n${old}` + (notes ? "\n\n" + notes : "");
+}
 const imageLines = (text) =>
   new Set(
     [...String(text ?? "").matchAll(/^!\[[^\]]*\]\((.+)\)$/gm)]
@@ -276,6 +285,10 @@ export function change(state, action, user, users, uuid, now = Date.now()) {
         if (action.op === "delete") entries.splice(entries.indexOf(e), 1);
         else {
           Object.assign(e, details(action.data, e.kind, user, e));
+          // The retired "deities" text leaves the entry only once the notes carry it.
+          const legacy = typeof e.deities === "string" ? e.deities.trim() : "";
+          if ("deities" in e && (!legacy || String(e.notes).includes(legacy)))
+            delete e.deities;
           if (action.data && "folder" in action.data)
             e.folder = folderFor(e.kind, action.data.folder);
           const author = action.data?.author;

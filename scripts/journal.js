@@ -34,6 +34,7 @@ import {
   form,
   swatches,
   tags,
+  domainsOf,
 } from "./render.js";
 import {
   build,
@@ -55,7 +56,7 @@ const norm = (v) =>
 const summaries = {
   npc: ["occupation", "affiliation"],
   faction: ["base", "leader"],
-  pantheon: ["domains", "deities"],
+  pantheon: ["epithet", "domains"],
   place: ["region"],
 };
 
@@ -63,6 +64,8 @@ export class Journal {
   constructor(api) {
     this.api = api;
     this.t = api.t;
+    // Some words change with the kind: for gods and entities, a folder is a pantheon.
+    this.tk = (key, kind = this.kind) => this.t(key + ":" + kind) || this.t(key);
     this.kind = "achievement";
     this.trail = [];
     this.pendingAwards = new Map();
@@ -501,7 +504,7 @@ export class Journal {
       await fn();
     } catch (err) {
       console.warn(ID, err);
-      const message = this.t(err.message) || this.t("failed");
+      const message = this.tk(err.message) || this.t("failed");
       const sheet =
         this.$("#cropper .sheet") || this.$("#picker .sheet") || this.$("#panel .sheet");
       if (sheet) {
@@ -553,7 +556,7 @@ export class Journal {
     <div class="heading">
      ${kind === "achievement" ? "" : `<p class="eyebrow">${esc(t(sectionOf(kind)))}${folder ? ` <span aria-hidden="true">/</span> ${esc(t(plural(kind)))}` : ""}</p>`}
      <div class="title-row"><h1>${esc(folder ? folder.name : t(plural(kind)))}</h1><span class="count">${count && !folder ? count : ""}</span>
-      ${folder && mayFolder(api.user, folder) ? btn("renameFolder", t("renameFolder"), "pencil", "ghost small", folder.id) + btn("removeFolder", t("removeFolder"), "trash-2", "ghost small danger", folder.id) : ""}</div>
+      ${folder && mayFolder(api.user, folder) ? btn("renameFolder", this.tk("renameFolder"), "pencil", "ghost small", folder.id) + btn("removeFolder", this.tk("removeFolder"), "trash-2", "ghost small danger", folder.id) : ""}</div>
      <p class="lede">${esc(t("about" + kind + (api.user.isGM && kind === "achievement" ? "GM" : "")))}</p>
     </div>
     <div class="row end top-actions">
@@ -596,14 +599,14 @@ export class Journal {
     const folders = this.folders();
     const ofKind = api.entries().filter((e) => e.kind === kind);
     const unfiled = ofKind.filter((e) => !this.folderOf(e)).length;
-    const name = t("foldersOf").replace("{kind}", t(plural(kind)));
+    const name = this.tk("foldersOf").replace("{kind}", t(plural(kind)));
     const row = (id, label, glyph, n, drop) =>
       `<button type="button" class="folder ${this.folder === id ? "selected" : ""}" data-act="folder" data-id="${esc(id)}" ${this.folder === id ? 'aria-current="true"' : ""} ${drop === undefined ? "" : `data-drop="${esc(drop)}"`}>${icon(glyph)}<span>${esc(label)}</span><small>${n || ""}</small></button>`;
     return `<div class="tree ${style}" role="group" aria-label="${esc(name)}">
    ${style === "strip" ? `<p class="group" aria-hidden="true">${esc(name)}</p>${row("all", t("everything"), "library", ofKind.length)}` : ""}
    ${folders.map((f) => row(f.id, f.name, this.folder === f.id ? "folder-open" : "folder", ofKind.filter((e) => this.folderOf(e) === f.id).length, f.id)).join("")}
-   ${folders.length ? row("none", t("unfiled"), "folder", unfiled, "") : ""}
-   ${mayCreate(api.user, kind) ? `<button type="button" class="folder add" data-act="newFolder" data-id="">${icon("folder-plus")}<span>${esc(t("newFolder"))}</span></button>` : ""}
+   ${folders.length ? row("none", this.tk("unfiled"), "folder", unfiled, "") : ""}
+   ${mayCreate(api.user, kind) ? `<button type="button" class="folder add" data-act="newFolder" data-id="">${icon("folder-plus")}<span>${esc(this.tk("newFolder"))}</span></button>` : ""}
   </div>`;
   }
   roster() {
@@ -674,7 +677,7 @@ export class Journal {
       if (
         q &&
         !norm(
-          [e.title, ...fields[kind].map((f) => plain(e[f])), this.name(e.author)].join(" "),
+          [e.title, ...fields[kind].map((f) => plain(e[f])), e.deities, this.name(e.author)].join(" "),
         ).includes(q)
       )
         return false;
@@ -701,7 +704,31 @@ export class Journal {
           : kind === "theory"
             ? "ledgers"
             : "docs");
-    list.innerHTML = shown.length ? shown.map((e) => this.card(e)).join("") : this.empty(all);
+    // Across all gods and entities, each pantheon gathers its own; those in none come last.
+    const grouped = kind === "pantheon" && this.folder === "all" && shown.length && this.folders().length;
+    if (grouped) list.className = "list pantheons";
+    list.innerHTML = !shown.length
+      ? this.empty(all)
+      : grouped
+        ? this.pantheons(shown)
+        : shown.map((e) => this.card(e)).join("");
+  }
+  pantheons(shown) {
+    const groups = [
+      ...this.folders().map((f) => ({ id: f.id, name: f.name })),
+      { id: "", name: this.tk("unfiled") },
+    ];
+    return groups
+      .map((g) => {
+        const members = shown.filter((e) => this.folderOf(e) === g.id);
+        return members.length
+          ? `<section class="pantheon-group ${g.id ? "" : "unfiled"}" aria-labelledby="pantheon-${esc(g.id || "none")}">
+   <header class="pantheon-head"><h2 id="pantheon-${esc(g.id || "none")}">${icon(g.id ? "sun" : "folder")}<span>${esc(g.name)}</span></h2><small>${members.length}</small></header>
+   <div class="gallery pantheon">${members.map((e) => this.card(e)).join("")}</div>
+  </section>`
+          : "";
+      })
+      .join("");
   }
   empty(all) {
     const { kind, api, t } = this;
@@ -711,12 +738,12 @@ export class Journal {
     const inFolder = filed.includes(kind) && this.folder !== "all" && !this.query && !this.favorites;
     return `<div class="empty">
   ${starter ? `<div class="sample">${[2, 1, 3].map((i) => picture(relic(i), api.route)).join("")}</div>` : `<span class="glyph">${icon(inFolder ? "folder-open" : glyphs[kind])}</span>`}
-  <h2>${esc(t(inFolder ? "emptyFolder" : filtered ? "empty" : "none"))}</h2>
+  <h2>${esc(inFolder ? this.tk("emptyFolder") : t(filtered ? "empty" : "none"))}</h2>
   <p>${esc(
     starter
       ? t("starterHint")
       : inFolder
-        ? t("emptyFolderHint")
+        ? this.tk("emptyFolderHint")
         : filtered
           ? t("emptyHint")
           : can
@@ -757,11 +784,16 @@ export class Journal {
     return `<article class="figure ${e.dead ? "dead" : ""}" ${this.drag(e)}>
    <button type="button" class="hit" data-act="detail" data-id="${esc(e.id)}">
     ${frame(e.image, e.title, api.route, "cover")}
-    <span class="caption"><h2>${esc(e.title)}</h2>${sub ? `<span class="sub">${esc(sub)}</span>` : ""}</span>
+    <span class="caption"><h2>${esc(e.title)}</h2>${e.kind === "pantheon" ? this.divine(e) : sub ? `<span class="sub">${esc(sub)}</span>` : ""}</span>
     ${e.kind === "npc" ? `<span class="mood ${e.relation}">${esc(t(e.relation))}</span>` : ""}
     ${e.dead ? `<span class="died" title="${esc(t("dead"))}">${icon("skull")}</span>` : ""}
    </button>${this.ribbon(e)}
   </article>`;
+  }
+  // A god or entity's card: its epithet, then its domains in one compact line.
+  divine(e) {
+    const domains = domainsOf(e.domains);
+    return `${e.epithet ? `<span class="epithet">${esc(e.epithet)}</span>` : ""}${domains.length ? `<span class="domains">${domains.map((d) => `<span>${esc(d)}</span>`).join("")}</span>` : ""}`;
   }
   ledger(e) {
     const { t } = this;
@@ -874,7 +906,7 @@ export class Journal {
     return `<button type="button" class="vote ${style} ${on ? "selected" : ""}" data-act="vote" data-id="${esc(e.id)}" aria-pressed="${on}" aria-label="${esc(label)}" title="${esc(label)}">${icon("chevron-up")}<b>${e.votes.length}</b></button>`;
   }
 
-  panel(mode, title, html, e, cls = "", head = "") {
+  panel(mode, title, html, e, cls = "", head = "", sub = "") {
     this.mode = mode;
     this.dirty = false;
     this.active = e?.id;
@@ -884,7 +916,7 @@ export class Journal {
     panel.hidden = false;
     const backTo = mode === "detail" && this.trail.length ? this.entry(this.trail.at(-1)) : null;
     panel.innerHTML = `<section role="dialog" aria-modal="true" aria-label="${esc(title)}" class="sheet ${cls}">
-   <div class="sheet-head">${backTo ? btn("close", this.t("backTo") + " " + backTo.title, "arrow-left", "square") : ""}<h2>${esc(title)}</h2><div class="row end">${head}${btn("close", this.t("close"), "x", "square")}</div></div>
+   <div class="sheet-head">${backTo ? btn("close", this.t("backTo") + " " + backTo.title, "arrow-left", "square") : ""}${sub ? `<div class="titles"><h2>${esc(title)}</h2><p class="epithet">${esc(sub)}</p></div>` : `<h2>${esc(title)}</h2>`}<div class="row end">${head}${btn("close", this.t("close"), "x", "square")}</div></div>
    <div class="sheet-body">${html}</div></section>`;
     (
       (mode === "import" ? panel.querySelector(".sheet-body button") : null) ||
@@ -909,7 +941,7 @@ export class Journal {
     this.panel(
       "edit",
       e ? t("editing") + " " + e.title : t("new" + kind),
-      `<form class="editor">${form(kind, e, t, api.route, folders, authors)}${this.actions()}</form>`,
+      `<form class="editor">${form(kind, e, (key) => this.tk(key, kind), api.route, folders, authors)}${this.actions()}</form>`,
       e,
       "wide",
     );
@@ -920,8 +952,10 @@ export class Journal {
     this.editFolder = folder;
     this.panel(
       "folder",
-      folder ? t("renameFolder") : t("newFolder") + " · " + t(plural(this.kind)),
-      `<form><label class="field">${esc(t("folderName"))}<input name="name" required maxlength="60" value="${esc(folder?.name)}" autocomplete="off"></label>${this.actions(folder ? "save" : "create")}</form>`,
+      folder
+        ? this.tk("renameFolder")
+        : t("newFolder:" + this.kind) || t("newFolder") + " · " + t(plural(this.kind)),
+      `<form><label class="field">${esc(this.tk("folderName"))}<input name="name" required maxlength="60" value="${esc(folder?.name)}" autocomplete="off"></label>${this.actions(folder ? "save" : "create")}</form>`,
       null,
       "narrow",
     );
@@ -940,12 +974,12 @@ export class Journal {
     const byline = `<p class="byline">${esc(t("recorded"))} ${esc(this.name(e.author))} · <time>${this.date(e.created)}</time>${e.body ? " · " + esc(t("minutes").replace("{n}", minutes(e.body))) : ""}</p>`;
     const move =
       filed.includes(e.kind) && mayEdit(user, e)
-        ? `<div class="field inline move"><span>${esc(t("folder"))}</span>${menu({
+        ? `<div class="field inline move"><span>${esc(this.tk("folder", e.kind))}</span>${menu({
             id: "move",
-            label: t("folder"),
+            label: this.tk("folder", e.kind),
             value: this.folderOf(e),
             items: [
-              { value: "", label: t("unfiled"), icon: "folder" },
+              { value: "", label: this.tk("unfiled", e.kind), icon: "folder" },
               ...this.folders(e.kind).map((f) => ({ value: f.id, label: f.name, icon: "folder" })),
             ],
           })}</div>`
@@ -961,10 +995,22 @@ export class Journal {
    ${byline}`;
     } else if (sections.entities.includes(e.kind)) {
       cls = "dossier-sheet";
-      const facts = fields[e.kind]
-        .filter((f) => f !== "notes" && e[f])
+      // A god's epithet and domains sit under its name; text from the retired
+      // "deities" field stays in view until the entry is edited.
+      const shown = fields[e.kind].filter(
+        (f) => f !== "notes" && !(e.kind === "pantheon" && ["epithet", "domains"].includes(f)),
+      );
+      const facts = [...shown, ...(e.kind === "pantheon" ? ["deities"] : [])]
+        .filter((f) => typeof e[f] === "string" && e[f].trim())
         .map((f) => `<div><dt>${esc(t(f))}</dt><dd>${esc(e[f])}</dd></div>`)
         .join("");
+      // Those who may move the entry see its pantheon in the menu beside the picture.
+      const pantheon = !move && this.api.folders().find((f) => f.id === this.folderOf(e));
+      const domains = e.kind === "pantheon" ? domainsOf(e.domains) : [];
+      const divine =
+        pantheon || domains.length
+          ? `<div class="divine">${pantheon ? `<p class="of">${icon("sun")}<span>${esc(this.tk("folder", e.kind))}</span><b>${esc(pantheon.name)}</b></p>` : ""}${domains.length ? `<ul class="line" aria-label="${esc(t("domains"))}">${domains.map((d) => `<li class="tag">${esc(d)}</li>`).join("")}</ul>` : ""}</div>`
+          : "";
       html = `<div class="dossier ${e.kind}">
     <aside>
      ${e.image ? `<button type="button" class="zoom" data-act="zoom" data-id="${esc(e.image)}" aria-label="${esc(t("enlarge"))}">${frame(e.image, e.title, api.route, "portrait " + e.kind)}</button>` : frame("", e.title, api.route, "portrait " + e.kind)}
@@ -972,7 +1018,7 @@ export class Journal {
      ${facts ? `<dl class="facts">${facts}</dl>` : ""}
      ${move}
     </aside>
-    <div class="reading">${e.notes ? `<div class="prose">${prose(e.notes, api.route, this.resolve)}</div>` : `<p class="muted">${esc(t("noNotes"))}</p>`}${byline}</div>
+    <div class="reading">${e.kind === "pantheon" ? divine : ""}${e.notes ? `<div class="prose">${prose(e.notes, api.route, this.resolve)}</div>` : `<p class="muted">${esc(t("noNotes"))}</p>`}${byline}</div>
    </div>`;
     } else {
       cls = "reading-sheet";
@@ -1001,7 +1047,7 @@ export class Journal {
        : ""
    }`;
     }
-    this.panel("detail", e.title, html, e, "wide " + cls, head);
+    this.panel("detail", e.title, html, e, "wide " + cls, head, e.kind === "pantheon" ? e.epithet : "");
     this.$(".sheet-body").scrollTop = scroll;
     if (focus) this.$("#comment")?.focus({ preventScroll: true });
     this.dirty = Boolean(text);
@@ -1344,7 +1390,7 @@ export class Journal {
       case "renameFolder":
         return this.folderForm(api.folders().find((f) => f.id === id));
       case "removeFolder":
-        if (window.confirm(t("removeFolderSure"))) {
+        if (window.confirm(this.tk("removeFolderSure"))) {
           await this.save({ op: "removeFolder", id });
           this.folder = "all";
         }
