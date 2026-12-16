@@ -223,15 +223,16 @@ export function form(kind, e, t, route, folders, authors) {
         }),
       )
     : "";
+  // The author is who may edit the entry besides the GM.
   const owner = authors
     ? picked(
         "author",
         menu({
           name: "author",
           label: t("author"),
-          value: e.author,
+          value: authors.selected,
           items: authors.map((u) => ({ value: u.id, label: u.name, icon: "user-round" })),
-        }),
+        }) + `<small class="hint">${escape(t("authorHint"))}</small>`,
       )
     : "";
   const art = pictured(kind)

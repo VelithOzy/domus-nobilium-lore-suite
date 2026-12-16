@@ -17,6 +17,7 @@ import {
   heats,
   mayCreate,
   mayEdit,
+  mayAuthor,
   mayFolder,
   relic,
   validImage,
@@ -655,6 +656,56 @@ describe("editing and deleting", () => {
     );
   });
 
+  test("GMs may write a new entry in another account's name", () => {
+    const w = new World();
+    // The GM is the author unless they choose someone else.
+    assert.equal(w.create(gm, "prelude").author, "gm");
+    assert.equal(w.create(gm, "prelude", { author: "gm" }).author, "gm");
+    assert.equal(w.create(gm, "prelude", { author: "" }).author, "gm");
+    assert.equal(w.create(gm, "prelude", { author: "player" }).author, "player");
+    assert.equal(w.create(assistant, "npc", { author: "other" }).author, "other");
+    for (const kind of kinds) {
+      const author = authorOf(kind);
+      const e = w.create(gm, kind, { author: author.id });
+      assert.equal(e.author, author.id, kind);
+      assert.equal(e.revision, 1, kind);
+      // The chosen author may change it at once, like one they wrote themselves.
+      assert.equal(w.edit(author, e.id, { title: "Theirs" }).title, "Theirs", kind);
+    }
+    const before = w.state.entries.length;
+    for (const author of ["ghost", "nobody", 42, {}])
+      w.rejects(
+        gm,
+        { op: "create", kind: "prelude", data: { ...samples.prelude, author } },
+        "invalid",
+      );
+    assert.equal(w.state.entries.length, before);
+  });
+
+  test("a player's choice of author is ignored", () => {
+    const w = new World();
+    assert.equal(w.create(player, "prelude", { author: "other" }).author, "player");
+    assert.equal(w.create(player, "prelude", { author: "gm" }).author, "player");
+    assert.equal(w.create(trusted, "achievement", { author: "gm" }).author, "trusted");
+  });
+
+  test("the author is always someone the entry's kind lets write", () => {
+    for (const kind of kinds)
+      for (const user of users)
+        assert.equal(mayAuthor(user, kind), mayCreate(user, kind), kind + " " + user.id);
+    assert.equal(mayAuthor(undefined, "npc"), false);
+    // A player may not create achievements, so they may not be handed one either.
+    const w = new World();
+    w.rejects(
+      gm,
+      { op: "create", kind: "achievement", data: { ...samples.achievement, author: "player" } },
+      "invalid",
+    );
+    const trophy = w.create(gm, "achievement", { author: "trusted" });
+    w.rejects(gm, w.editOf(trophy.id, { author: "player" }), "invalid");
+    assert.equal(w.get(trophy.id).author, "trusted");
+  });
+
   test("deleting removes only that entry", () => {
     const w = new World();
     const keep = w.create(player, "npc");
@@ -664,6 +715,75 @@ describe("editing and deleting", () => {
       w.state.entries.map((e) => e.id),
       [keep.id],
     );
+  });
+});
+
+describe("who may change a prelude", () => {
+  // Every way to change an entry: edit, delete and refile.
+  const changes = (w, id, folder) => [
+    w.editOf(id, { title: "Changed" }),
+    { op: "move", ids: [id], folder },
+    { op: "delete", id, revision: w.get(id).revision },
+  ];
+  const refused = (w, user, id, folder) => {
+    for (const action of changes(w, id, folder)) w.rejects(user, action, "forbidden");
+  };
+  // Changes it every way, ending with a delete, and puts an identical one back.
+  const allowed = (w, user, id, folder) => {
+    const e = w.edit(user, id, { title: "Changed by " + user.id });
+    assert.equal(e.title, "Changed by " + user.id);
+    w.run(user, { op: "move", ids: [id], folder });
+    assert.equal(w.get(id).folder, folder);
+    w.run(user, { op: "delete", id, revision: w.get(id).revision });
+    assert.equal(w.get(id), undefined);
+  };
+
+  test("the author changes their own; other players are refused", () => {
+    const w = new World();
+    const shelf = w.folder(player, "prelude", "Childhood");
+    const e = w.create(player, "prelude");
+    for (const user of [other, trusted, nobody]) refused(w, user, e.id, shelf.id);
+    allowed(w, player, e.id, shelf.id);
+  });
+
+  test("GMs change anyone's", () => {
+    for (const user of [gm, assistant]) {
+      const w = new World();
+      const shelf = w.folder(gm, "prelude", "Childhood");
+      allowed(w, user, w.create(player, "prelude").id, shelf.id);
+    }
+  });
+
+  test("reassigning the author moves the right to edit at once", () => {
+    const w = new World();
+    const shelf = w.folder(gm, "prelude", "Childhood");
+    const e = w.create(player, "prelude");
+    w.edit(gm, e.id, { author: "other" });
+    assert.equal(mayEdit(player, w.get(e.id)), false);
+    assert.equal(mayEdit(other, w.get(e.id)), true);
+    refused(w, player, e.id, shelf.id);
+    // Back to the first author: the second one loses it in turn.
+    w.edit(gm, e.id, { author: "player" });
+    refused(w, other, e.id, shelf.id);
+    w.edit(gm, e.id, { author: "other" });
+    allowed(w, other, e.id, shelf.id);
+  });
+
+  test("a prelude written by the GM, or whose author is gone, is the GMs' alone", () => {
+    const w = new World();
+    const shelf = w.folder(gm, "prelude", "Childhood");
+    const mine = w.create(gm, "prelude");
+    for (const user of [player, other, trusted]) refused(w, user, mine.id, shelf.id);
+    allowed(w, assistant, mine.id, shelf.id);
+
+    // An account deleted from the world.
+    const orphan = { ...w.create(player, "prelude"), author: "ghost" };
+    w.state = { ...w.state, entries: [orphan] };
+    for (const user of [player, other, trusted]) refused(w, user, orphan.id, shelf.id);
+    assert.equal(mayEdit(gm, orphan), true);
+    // The GM may still hand it to someone, who may then edit it.
+    w.edit(gm, orphan.id, { author: "other" });
+    allowed(w, other, orphan.id, shelf.id);
   });
 });
 

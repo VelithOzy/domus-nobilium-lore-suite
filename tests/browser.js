@@ -980,6 +980,120 @@ async function lore() {
   step("lore: prelude toolbar, preview, links");
 }
 
+// Preludes: the author and GMs change them; everyone else reads them and is told who may.
+async function authorship() {
+  const { gm, trusted, player } = pages;
+  const controls = (p) =>
+    p.locator('#panel [data-act="edit"], #panel [data-act="delete"], #panel #move');
+  const note = (p) => p.locator("#panel .locked");
+  const authorMenu = (p) => p.locator("#panel .pick-author .menu");
+  async function mayChange(p, title) {
+    await open(p, title);
+    await expectCount(controls(p), 3);
+    assert.equal(await note(p).count(), 0);
+    await closePanel(p);
+    assert.equal(await card(p, title).getAttribute("draggable"), "true");
+  }
+  async function readOnly(p, title, text) {
+    await open(p, title);
+    await expectText(note(p), text);
+    await expectCount(controls(p), 0);
+    await closePanel(p);
+    assert.equal(await card(p, title).getAttribute("draggable"), null);
+  }
+
+  // A player writes one: they may change it, another player only reads it.
+  await player.bringToFront();
+  await go(player, "prelude");
+  await newEntry(player, "Letters home", { body: "Dear mother, the sea is grey." });
+  assert.equal(await player.locator("#panel .pick-author").count(), 0);
+  await save(player);
+  assert.equal((await stored("prelude", "Letters home")).author, "player");
+  await mayChange(player, "Letters home");
+  await trusted.bringToFront();
+  await go(trusted, "prelude");
+  await card(trusted, "Letters home").waitFor();
+  await readOnly(trusted, "Letters home", "Read-only · only Aldric and the GM can edit");
+
+  // The GM may change anyone's and hands it to Mira; the page the player has open follows.
+  await player.bringToFront();
+  await open(player, "Letters home");
+  await gm.bringToFront();
+  await go(gm, "prelude");
+  await mayChange(gm, "Letters home");
+  await open(gm, "Letters home");
+  await openPanel(gm, gm.locator('#panel [data-act="edit"]'));
+  await expectText(authorMenu(gm).locator(".menu-value"), "Aldric");
+  await expectText(
+    gm.locator("#panel .pick-author .hint"),
+    "Only the author and the GM can edit this entry.",
+  );
+  // Only accounts that may write preludes are offered.
+  await expectTexts(authorMenu(gm).locator("[role=option]"), [
+    "Game Master",
+    "Mira",
+    "Aldric",
+    "Elowen",
+  ]);
+  await choose(authorMenu(gm), "trusted");
+  await save(gm);
+  assert.equal((await stored("prelude", "Letters home")).author, "trusted");
+  await expectText(note(player), "Read-only · only Mira and the GM can edit");
+  await expectCount(controls(player), 0);
+  await closePanel(player);
+  await readOnly(player, "Letters home", "Read-only · only Mira and the GM can edit");
+  await trusted.bringToFront();
+  await mayChange(trusted, "Letters home");
+  await open(trusted, "Letters home");
+  await openPanel(trusted, trusted.locator('#panel [data-act="edit"]'));
+  assert.equal(await trusted.locator("#panel .pick-author").count(), 0);
+  await trusted.locator('#panel [name="title"]').fill("Letters from Mira");
+  await save(trusted);
+  await card(gm, "Letters from Mira").waitFor();
+
+  // A new prelude is the GM's unless they choose an author; theirs only GMs change.
+  await gm.bringToFront();
+  await newEntry(gm, "Court of Ash", { body: "The throne was cold." });
+  await expectText(authorMenu(gm).locator(".menu-value"), "Game Master");
+  await save(gm);
+  assert.equal((await stored("prelude", "Court of Ash")).author, "gm");
+  await newEntry(gm, "The smith's son", { body: "Iron and ash." });
+  await choose(authorMenu(gm), "player");
+  await save(gm);
+  assert.equal((await stored("prelude", "The smith's son")).author, "player");
+  await player.bringToFront();
+  await card(player, "Court of Ash").waitFor();
+  await readOnly(player, "Court of Ash", "Read-only · only the GM can edit");
+  await mayChange(player, "The smith's son");
+  await trusted.bringToFront();
+  await card(trusted, "The smith's son").waitFor();
+  await readOnly(trusted, "The smith's son", "Read-only · only Aldric and the GM can edit");
+
+  // An author whose account is gone: only GMs, who keep it or hand it on.
+  await gm.evaluate(async (id) => {
+    const key = "entries-prelude";
+    const entries = window.snapshot()[key].entries.map((e) =>
+      e.title === "The smith's son" ? { ...e, author: "ghost" } : e,
+    );
+    await game.settings.set(id, key, { entries });
+  }, ID);
+  await readOnly(trusted, "The smith's son", "Read-only · only the GM can edit");
+  await gm.bringToFront();
+  await open(gm, "The smith's son");
+  await openPanel(gm, gm.locator('#panel [data-act="edit"]'));
+  await expectText(authorMenu(gm).locator(".menu-value"), "Former player");
+  await save(gm);
+  assert.equal((await stored("prelude", "The smith's son")).author, "ghost");
+  await open(gm, "The smith's son");
+  await openPanel(gm, gm.locator('#panel [data-act="edit"]'));
+  await choose(authorMenu(gm), "player");
+  await save(gm);
+  assert.equal((await stored("prelude", "The smith's son")).author, "player");
+  await player.bringToFront();
+  await mayChange(player, "The smith's son");
+  step("authorship: preludes are changed by their author and GMs, read by everyone");
+}
+
 async function images() {
   const { gm, trusted, player } = pages;
   // A player without the upload permission.
@@ -1272,6 +1386,7 @@ try {
   await foldersAndMenus();
   await theories();
   await lore();
+  await authorship();
   await images();
   await offline();
   await layout();

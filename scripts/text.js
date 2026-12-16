@@ -289,6 +289,18 @@ const labels = {
   recorded: ["Recorded by", "Registrado por"],
   by: ["by", "por"],
   author: ["Author", "Autor"],
+  authorHint: [
+    "Only the author and the GM can edit this entry.",
+    "Só o autor e o mestre podem editar este registro.",
+  ],
+  readOnly: [
+    "Read-only · only {author} and the GM can edit",
+    "Somente leitura · só {author} e o mestre podem editar",
+  ],
+  readOnlyGM: [
+    "Read-only · only the GM can edit",
+    "Somente leitura · só o mestre pode editar",
+  ],
   folder: ["Folder", "Pasta"],
   folders: ["Folders", "Pastas"],
   everything: ["Everything", "Tudo"],
