@@ -18,7 +18,7 @@ const shapes = {
 const summaries = {
   npc: ["occupation", "affiliation"],
   faction: ["base", "leader"],
-  pantheon: ["domains", "deities"],
+  pantheon: ["epithet", "domains"],
   place: ["region"],
 };
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));

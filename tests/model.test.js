@@ -23,6 +23,7 @@ import {
   validImage,
   remoteImage,
   anyImage,
+  carry,
 } from "../scripts/model.js";
 import {
   prose,
@@ -35,6 +36,7 @@ import {
   picture,
   seal,
   form as editor,
+  domainsOf,
 } from "../scripts/render.js";
 import { translate, templates } from "../scripts/text.js";
 
@@ -1041,6 +1043,126 @@ describe("theories", () => {
       { op: "explode", id: w.create(player, "theory").id },
       "invalid",
     );
+  });
+});
+
+describe("gods and entities", () => {
+  // A pantheon entry as it was saved before each entry became one god or entity.
+  const legacy = (extra = {}) => ({
+    id: "old",
+    kind: "pantheon",
+    author: "player",
+    created: NOW,
+    revision: 1,
+    title: "The Old Gods",
+    deities: "Velaria, Orn",
+    domains: "Storms",
+    symbols: "",
+    rites: "",
+    temples: "",
+    notes: "They were here first.",
+    image: "",
+    folder: "",
+    ...extra,
+  });
+  const world = (...entries) => {
+    const w = new World();
+    w.state = { entries, folders: [] };
+    return w;
+  };
+
+  test("one entry is one god or entity, with an epithet and no deities list", () => {
+    assert.deepEqual(fields.pantheon, [
+      "epithet",
+      "domains",
+      "symbols",
+      "rites",
+      "temples",
+      "notes",
+    ]);
+    const w = new World();
+    const e = w.create(player, "pantheon", {
+      title: "Velaria",
+      epithet: " Mother of Storms ",
+      domains: "Storms, Sea",
+      deities: "ignored",
+    });
+    assert.equal(e.epithet, "Mother of Storms");
+    assert.equal(e.domains, "Storms, Sea");
+    assert.ok(!("deities" in e));
+    w.rejects(
+      gm,
+      {
+        op: "create",
+        kind: "pantheon",
+        data: { ...samples.pantheon, epithet: "x".repeat(limits.field + 1) },
+      },
+      "invalid",
+    );
+  });
+
+  test("carry puts old deities text at the top of the notes, under a heading, once", () => {
+    assert.equal(
+      carry(legacy(), "Deities"),
+      "## Deities\nVelaria, Orn\n\nThey were here first.",
+    );
+    assert.equal(carry(legacy({ notes: "" }), "Divindades"), "## Divindades\nVelaria, Orn");
+    // Nothing to carry, or already carried.
+    for (const e of [
+      legacy({ deities: "" }),
+      legacy({ deities: "  " }),
+      legacy({ deities: undefined }),
+      legacy({ notes: "Gods: Velaria, Orn." }),
+    ])
+      assert.equal(carry(e, "Deities"), e.notes);
+    assert.equal(carry(undefined, "Deities"), "");
+    const once = carry(legacy(), "Deities");
+    assert.equal(carry(legacy({ notes: once }), "Deities"), once);
+  });
+
+  test("old deities text is never dropped: it leaves the entry only once the notes hold it", () => {
+    const w = world(legacy());
+    // An edit that leaves the notes as they were keeps the old text on the entry.
+    let e = w.edit(player, "old", { epithet: "The first" });
+    assert.equal(e.deities, "Velaria, Orn");
+    assert.equal(e.notes, "They were here first.");
+    assert.equal(e.epithet, "The first");
+    // The editor sends the notes with the old text carried in; then it is removed.
+    e = w.edit(player, "old", { notes: carry(e, "Deities") });
+    assert.ok(!("deities" in e));
+    assert.equal(e.notes, "## Deities\nVelaria, Orn\n\nThey were here first.");
+    // Editing again carries nothing more.
+    e = w.edit(player, "old", { notes: carry(e, "Deities") });
+    assert.equal(e.notes.match(/Velaria, Orn/g).length, 1);
+    assert.equal(e.revision, 4);
+    // An empty old field simply goes away on the next edit.
+    const blank = world(legacy({ deities: "" })).edit(player, "old", {});
+    assert.ok(!("deities" in blank));
+  });
+
+  test("domains read as a list of tags", () => {
+    assert.deepEqual(domainsOf(" Storms, Sea ;Vengeance · Oaths,, "), [
+      "Storms",
+      "Sea",
+      "Vengeance",
+      "Oaths",
+    ]);
+    assert.deepEqual(domainsOf(""), []);
+    assert.deepEqual(domainsOf(undefined), []);
+  });
+
+  test("labels: Gods & Entities sit in the Lore group, beside Stories", () => {
+    for (const [lang, kind, lore, stories, one, folder] of [
+      ["en", "Gods & Entities", "Lore", "Stories", "God or entity", "Pantheon"],
+      ["pt-BR", "Deuses e Entidades", "Lore", "História", "Deus ou entidade", "Panteão"],
+    ]) {
+      assert.equal(translate(lang, plural("pantheon")), kind);
+      assert.equal(translate(lang, "entities"), lore);
+      assert.equal(translate(lang, "lore"), stories);
+      assert.equal(translate(lang, "pantheon"), one);
+      assert.equal(translate(lang, "folder:pantheon"), folder);
+      for (const f of fields.pantheon) assert.ok(translate(lang, f), f);
+    }
   });
 });
 

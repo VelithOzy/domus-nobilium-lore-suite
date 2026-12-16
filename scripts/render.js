@@ -9,6 +9,7 @@ import {
   sections,
   pictured,
   limits,
+  carry,
 } from "./model.js";
 
 export const escape = (value) =>
@@ -187,6 +188,12 @@ export const glyphs = {
   prelude: "feather",
   chronicle: "scroll-text",
 };
+// A god's domains, written as a comma separated list, one tag each.
+export const domainsOf = (text) =>
+  String(text ?? "")
+    .split(/[,;·•\n]/)
+    .map((d) => d.trim())
+    .filter(Boolean);
 export const plural = (kind) =>
   kind === "theory" ? "theories" : kind === "achievement" ? "achievements" : kind + "s";
 export const sectionOf = (kind) =>
@@ -199,8 +206,9 @@ const toolbar = (t) =>
 export function form(kind, e, t, route, folders, authors) {
   const image = oldRelic(e?.image) ? "" : (e?.image ?? "");
   const rich = fields[kind].includes("body") ? "body" : "notes";
+  // Fields with a hint show it as a placeholder.
   const input = (key, limit, required = false, label = key) =>
-    `<label class="field ${key}">${escape(t(label))}<input name="${key}" maxlength="${limit}" ${required ? "required" : ""} value="${escape(e?.[key])}" autocomplete="off"></label>`;
+    `<label class="field ${key}">${escape(t(label))}<input name="${key}" maxlength="${limit}" ${required ? "required" : ""} value="${escape(e?.[key])}" ${t(key + "Hint") ? `placeholder="${escape(t(key + "Hint"))}"` : ""} autocomplete="off"></label>`;
   const short = fields[kind].filter((k) => !["body", "notes"].includes(k));
   const nameField = input(
     "title",
@@ -239,17 +247,25 @@ export function form(kind, e, t, route, folders, authors) {
   const art = pictured(kind)
     ? `<div class="art-field"><span id="current">${kind === "achievement" ? seal(image, route, "big") : frame(image, e?.title ?? "", route)}</span><input name="image" type="hidden" value="${escape(image)}"><div class="stack">${button("image", t("choose"), "image")}${button("noImage", t("noImage"), "x", "ghost")}<small>${escape(t(kind === "achievement" ? "sealHint" : "imageHint"))}</small></div></div>`
     : "";
+  const shortField = (key) =>
+    input(key, key === "subtitle" ? limits.subtitle : limits.field, key === "subtitle");
+  // A god or entity names its pantheon right after its epithet.
+  const early = kind === "pantheon" ? 1 : 0;
+  // Text from the retired "deities" field waits at the top of the notes.
+  const text = rich === "notes" ? carry(e, t("deities")) : e?.[rich];
+  const moved = rich === "notes" && text !== (e?.notes ?? "");
   return `<div class="form-grid ${kind}">
   ${art}
   <div class="fields">${nameField}
-   ${short.map((key) => input(key, key === "subtitle" ? limits.subtitle : limits.field, key === "subtitle")).join("")}
+   ${early ? short.slice(0, early).map(shortField).join("") + place : ""}
+   ${short.slice(early).map(shortField).join("")}
    ${kind === "npc" ? `<div class="row">${picked("relation", menu({ name: "relation", label: t("relation"), value: e?.relation ?? "neutral", items: relations.map((r) => ({ value: r, label: t(r), dot: true, tone: r })) }))}<label class="check"><input type="checkbox" name="dead" ${e?.dead ? "checked" : ""}>${escape(t("dead"))}</label></div>` : ""}
-   ${place}${owner}
+   ${early ? "" : place}${owner}
   </div></div>
   ${
     kind === "achievement"
       ? ""
-      : `<div class="rich">${toolbar(t)}<label class="field">${escape(t(rich))}<textarea data-rich name="${rich}" maxlength="${limits[rich]}" ${rich === "body" ? "required" : ""} rows="${rich === "body" ? 16 : 9}">${escape(e?.[rich])}</textarea></label><div class="prose" id="preview" hidden></div><small>${escape(t("formatHint"))}</small></div>`
+      : `<div class="rich">${moved ? `<p class="notice moved" role="note">${escape(t("deitiesMoved"))}</p>` : ""}${toolbar(t)}<label class="field">${escape(t(rich))}<textarea data-rich name="${rich}" maxlength="${limits[rich]}" ${rich === "body" ? "required" : ""} rows="${rich === "body" ? 16 : 9}">${escape(text)}</textarea></label><div class="prose" id="preview" hidden></div><small>${escape(t("formatHint"))}</small></div>`
   }`;
 }
 export function tags(e, t) {

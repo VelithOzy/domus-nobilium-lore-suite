@@ -14,7 +14,7 @@ const RAIL = {
     "Achievements",
     "NPCs",
     "Factions",
-    "Pantheons",
+    "Gods & Entities",
     "Places",
     "Theories",
     "Preludes",
@@ -24,7 +24,7 @@ const RAIL = {
     "Conquistas",
     "PNJs",
     "Facções",
-    "Panteões",
+    "Deuses e Entidades",
     "Locais",
     "Teorias",
     "Prelúdios",
@@ -193,19 +193,19 @@ async function shell() {
   for (const p of [gm, trusted, player]) {
     assert.deepEqual(await texts(p.locator(".rail nav .kind > span")), RAIL.en);
     assert.deepEqual(await texts(p.locator(".rail nav > .group")), [
-      "Entities",
       "Lore",
+      "Stories",
     ]);
   }
   await player.bringToFront();
   for (const [kind, title, eyebrow] of [
-    ["npc", "NPCs", "Entities"],
-    ["faction", "Factions", "Entities"],
-    ["pantheon", "Pantheons", "Entities"],
-    ["place", "Places", "Entities"],
-    ["theory", "Theories", "Lore"],
-    ["prelude", "Preludes", "Lore"],
-    ["chronicle", "Chronicles", "Lore"],
+    ["npc", "NPCs", "Lore"],
+    ["faction", "Factions", "Lore"],
+    ["pantheon", "Gods & Entities", "Lore"],
+    ["place", "Places", "Lore"],
+    ["theory", "Theories", "Stories"],
+    ["prelude", "Preludes", "Stories"],
+    ["chronicle", "Chronicles", "Stories"],
     ["achievement", "Achievements", ""],
   ]) {
     await go(player, kind);
@@ -629,7 +629,7 @@ async function foldersAndMenus() {
   await expectText(folderRow("Allies").locator("small"), "1");
   await folderRow("Allies").click();
   await expectText(heading(gm), "Allies");
-  await expectText(gm.locator("main .eyebrow"), "Entities / NPCs");
+  await expectText(gm.locator("main .eyebrow"), "Lore / NPCs");
   await gm.locator('.rail nav .kind.parent[data-id="npc"]').waitFor();
   await expectTexts(gm.locator("#list article h2"), ["Yara Venn"]);
   await tree.locator('[data-act="folder"][data-id="none"]').click();
@@ -762,6 +762,187 @@ async function foldersAndMenus() {
   step(
     "folders and menus: tree, drag, move, author, filter, sort, rename, delete",
   );
+}
+
+async function gods() {
+  const { gm, player } = pages;
+  const tree = gm.locator(".rail nav .tree");
+  const heads = (p) => p.locator("#list .pantheon-head h2");
+  await gm.bringToFront();
+  await go(gm, "pantheon");
+  await expectText(heading(gm), "Gods & Entities");
+  await expectText(gm.locator("main .eyebrow"), "Lore");
+  await expectText(
+    gm.locator("main .lede"),
+    "One god, spirit or other power per entry. Group them in pantheons.",
+  );
+  await expectText(gm.locator("#list .empty h2"), "Nothing here yet");
+  await expectText(
+    gm.locator("#list .empty p"),
+    "Record a god, spirit or other power of your world.",
+  );
+  await expectText(gm.locator('.toolbar [data-act="new"]'), "New god or entity");
+
+  // Here a folder is a pantheon.
+  await expectAttr(tree, "aria-label", "Pantheons");
+  await expectText(tree.locator('[data-act="newFolder"]'), "New pantheon");
+  for (const name of ["Os Deuses Antigos", "Corte Infernal"]) {
+    await openPanel(gm, tree.locator('[data-act="newFolder"]'));
+    await expectText(sheetTitle(gm), "New pantheon");
+    await expectText(gm.locator("#panel label.field"), "Pantheon name");
+    await gm.locator('#panel [name="name"]').fill(name);
+    await save(gm);
+  }
+  const ids = Object.fromEntries(
+    (await folders()).filter((f) => f.kind === "pantheon").map((f) => [f.name, f.id]),
+  );
+  await expectTexts(tree.locator('[data-act="folder"] > span'), [
+    "Corte Infernal",
+    "Os Deuses Antigos",
+    "No pantheon",
+  ]);
+
+  // A new god starts in the selected pantheon; its form names the pantheon after the epithet.
+  await tree.locator(`[data-act="folder"][data-id="${ids["Os Deuses Antigos"]}"]`).click();
+  await expectText(gm.locator("#list .empty h2"), "This pantheon is empty");
+  await newEntry(gm, "Velaria", {
+    epithet: "Mother of Storms",
+    domains: "Storms, Sea, Vengeance",
+    symbols: "A broken anchor",
+    rites: "Salt before every voyage",
+    temples: "The lighthouse",
+    notes: "Daughter of the first lightning.",
+  });
+  assert.deepEqual(
+    await gm
+      .locator("#panel .fields [name]")
+      .evaluateAll((all) => all.map((n) => n.name)),
+    ["title", "epithet", "folder", "domains", "symbols", "rites", "temples", "author"],
+  );
+  await expectText(gm.locator("#panel .pick-folder > span"), "Pantheon");
+  await expectAttr(
+    gm.locator('#panel [name="epithet"]'),
+    "placeholder",
+    "A short title, such as Mother of Storms",
+  );
+  const pick = gm.locator("#panel .pick-folder .menu");
+  assert.equal(await pick.locator("input").inputValue(), ids["Os Deuses Antigos"]);
+  await save(gm);
+  assert.equal((await stored("pantheon", "Velaria")).folder, ids["Os Deuses Antigos"]);
+  await newEntry(gm, "Mammon", { epithet: "Prince of Greed", domains: "Gold" });
+  await choose(gm.locator("#panel .pick-folder .menu"), ids["Corte Infernal"]);
+  await save(gm);
+  await newEntry(gm, "Spirit of the Grove");
+  await choose(gm.locator("#panel .pick-folder .menu"), "");
+  await expectText(gm.locator("#panel .pick-folder .menu-value"), "No pantheon");
+  await save(gm);
+  await expectTexts(gm.locator("#list article h2"), ["Velaria"]);
+  assert.equal(await gm.locator("#list .pantheon-group").count(), 0);
+
+  // The whole kind groups gods under their pantheons, those in none last.
+  await go(gm, "pantheon");
+  await gm.locator('.rail nav .kind.selected[data-id="pantheon"]').waitFor();
+  await expectTexts(heads(gm), ["Corte Infernal", "Os Deuses Antigos", "No pantheon"]);
+  await expectTexts(gm.locator("#list article h2"), [
+    "Mammon",
+    "Velaria",
+    "Spirit of the Grove",
+  ]);
+  await expectText(card(gm, "Velaria").locator(".epithet"), "Mother of Storms");
+  await expectTexts(card(gm, "Velaria").locator(".domains > span"), [
+    "Storms",
+    "Sea",
+    "Vengeance",
+  ]);
+  assert.equal(await card(gm, "Spirit of the Grove").locator(".epithet").count(), 0);
+  // Search and sort keep the grouping; empty pantheons drop out.
+  await gm.locator("#search").fill("vengeance");
+  await expectTexts(heads(gm), ["Os Deuses Antigos"]);
+  await expectTexts(gm.locator("#list article h2"), ["Velaria"]);
+  await gm.locator("#search").fill("nobody at all");
+  await expectText(gm.locator("#list .empty h2"), "No matches");
+  await gm.locator("#search").fill("");
+  await choose(menuOf(gm, "#sort"), "recent");
+  await expectTexts(heads(gm), ["Corte Infernal", "Os Deuses Antigos", "No pantheon"]);
+  await choose(menuOf(gm, "#sort"), "title");
+  await noOverflow(gm, "1440 pantheon");
+
+  // The entry page: epithet under the name, domains as tags, the rest as facts.
+  await open(gm, "Velaria");
+  await expectText(gm.locator("#panel .sheet-head h2"), "Velaria");
+  await expectText(gm.locator("#panel .sheet-head .epithet"), "Mother of Storms");
+  await expectTexts(gm.locator("#panel .divine .tag"), ["Storms", "Sea", "Vengeance"]);
+  await expectTexts(gm.locator("#panel .facts dt"), [
+    "Symbols",
+    "Tenets and rites",
+    "Holy sites",
+  ]);
+  // Who may move it reads the pantheon in the menu; others in the header.
+  await expectText(gm.locator("#panel .move > span"), "Pantheon");
+  await expectText(menuOf(gm, "#move").locator(".menu-value"), "Os Deuses Antigos");
+  assert.equal(await gm.locator("#panel .divine .of").count(), 0);
+  await expectContains(gm.locator("#panel .prose"), "Daughter of the first lightning.");
+  await screenshot(gm, "ui-gods.png");
+  await closePanel(gm);
+  await player.bringToFront();
+  await go(player, "pantheon");
+  await open(player, "Velaria");
+  await expectText(player.locator("#panel .divine .of b"), "Os Deuses Antigos");
+  assert.equal(await player.locator("#panel .move").count(), 0);
+  await closePanel(player);
+
+  // An entry from before keeps its deities in view until an edit carries them into the notes.
+  await gm.bringToFront();
+  await gm.evaluate(
+    async ([ID]) => {
+      const { entries } = game.settings.get(ID, "entries-pantheon");
+      await game.settings.set(ID, "entries-pantheon", {
+        entries: [
+          ...entries,
+          {
+            id: "legacyPantheon01",
+            kind: "pantheon",
+            author: "gm",
+            created: 1,
+            revision: 1,
+            title: "The Old Faith",
+            deities: "Velaria, Orn",
+            domains: "",
+            symbols: "",
+            rites: "",
+            temples: "",
+            notes: "Older than the kingdom.",
+            image: "",
+            folder: "",
+          },
+        ],
+      });
+    },
+    [ID],
+  );
+  await open(gm, "The Old Faith");
+  await expectTexts(gm.locator("#panel .facts dt"), ["Deities"]);
+  await expectText(gm.locator("#panel .facts dd"), "Velaria, Orn");
+  await openPanel(gm, gm.locator('#panel [data-act="edit"]'));
+  await expectText(
+    gm.locator("#panel .notice.moved"),
+    "The old “Deities” text is now at the top of the notes. Save to keep it there.",
+  );
+  assert.equal(
+    await gm.locator('#panel [name="notes"]').inputValue(),
+    "## Deities\nVelaria, Orn\n\nOlder than the kingdom.",
+  );
+  await save(gm);
+  const faith = await stored("pantheon", "The Old Faith");
+  assert.ok(!("deities" in faith));
+  assert.equal(faith.notes, "## Deities\nVelaria, Orn\n\nOlder than the kingdom.");
+  await open(gm, "The Old Faith");
+  assert.equal(await gm.locator("#panel .facts").count(), 0);
+  await expectContains(gm.locator("#panel .prose h3"), "Deities");
+  await openPanel(gm, gm.locator('#panel [data-act="edit"]'));
+  assert.equal(await gm.locator("#panel .notice.moved").count(), 0);
+  await closePanel(gm);
+  step("gods and entities: pantheons, grouping, entry page, old deities kept");
 }
 
 async function theories() {
@@ -1374,6 +1555,7 @@ async function layout() {
   for (const kind of [
     "achievement",
     "npc",
+    "pantheon",
     "place",
     "theory",
     "prelude",
@@ -1390,9 +1572,29 @@ async function layout() {
   await closePanel(player);
   await expectTexts(player.locator(".rail nav .kind > span"), RAIL.pt);
   assert.deepEqual(await texts(player.locator(".rail nav > .group")), [
-    "Entidades",
+    "Lore",
     "História",
   ]);
+  await go(player, "pantheon");
+  await expectText(heading(player), "Deuses e Entidades");
+  await expectText(
+    player.locator('.toolbar [data-act="new"]'),
+    "Novo deus ou entidade",
+  );
+  await expectAttr(player.locator(".rail nav .tree"), "aria-label", "Panteões");
+  await expectTexts(player.locator("#list .pantheon-head h2"), [
+    "Corte Infernal",
+    "Os Deuses Antigos",
+    "Sem panteão",
+  ]);
+  await open(player, "Velaria");
+  await expectTexts(player.locator("#panel .facts dt"), [
+    "Símbolos",
+    "Preceitos e ritos",
+    "Locais sagrados",
+  ]);
+  await expectText(player.locator("#panel .divine .of span"), "Panteão");
+  await closePanel(player);
   await go(player, "npc");
   await expectText(heading(player), "PNJs");
   await expectText(player.locator('.toolbar [data-act="new"]'), "Novo PNJ");
@@ -1407,6 +1609,7 @@ async function layout() {
   for (const kind of [
     "achievement",
     "npc",
+    "pantheon",
     "place",
     "theory",
     "prelude",
@@ -1457,6 +1660,7 @@ try {
   await achievements();
   await legacyEntries();
   await foldersAndMenus();
+  await gods();
   await theories();
   await lore();
   await authorship();
