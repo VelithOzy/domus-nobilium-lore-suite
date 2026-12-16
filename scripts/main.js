@@ -140,22 +140,6 @@ async function browse(folder) {
   const { dirs, files } = await picker().browse("data", folder);
   return { dirs, files: files.filter(validImage) };
 }
-// Journals in this world, with the names of the folders that hold them.
-function journals() {
-  if (!game.user.isGM) return [];
-  const path = (folder) => {
-    const out = [];
-    for (let f = folder; f && out.length < 8; f = f.folder) out.unshift(f.name);
-    return out;
-  };
-  return game.journal.contents.map((j) => ({
-    key: j.uuid,
-    uuid: j.uuid,
-    name: j.name,
-    path: path(j.folder),
-    data: j.toObject(),
-  }));
-}
 // The assigned character's portrait, else the account avatar. Foundry's placeholder shows initials instead.
 function face(user) {
   const src = user.character?.img || user.avatar || "";
@@ -212,7 +196,6 @@ Hooks.once("ready", () => {
     users,
     entries,
     folders,
-    journals,
     face,
     tint,
     route,

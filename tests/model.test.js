@@ -1129,200 +1129,27 @@ describe("folders", () => {
   });
 });
 
-describe("import", () => {
-  const item = (kind, title, extra = {}) => ({
-    kind,
-    ...samples[kind],
-    title,
-    ...extra,
-  });
-  const request = (data, folders = []) => ({ op: "import", folders, data });
-
-  test("pages merged into an entry count as imported on the next import", () => {
+describe("entries brought in from Foundry pages", () => {
+  // Older worlds hold entries that remember the Foundry pages they came from.
+  test("edits keep the source and merged pages, and deletes still work", () => {
     const w = new World();
-    w.run(
-      gm,
-      request([item("place", "Porto", { source: "J.Places.P", also: ["J.Maps.M"] })]),
-    );
-    assert.deepEqual(w.state.entries[0].also, ["J.Maps.M"]);
-    w.run(gm, request([item("place", "Porto map", { source: "J.Maps.M" })]));
-    assert.equal(w.state.entries.length, 1);
-    w.rejects(gm, request([item("place", "X", { also: "J.Maps.M" })]), "invalid");
-    w.rejects(gm, request([item("place", "X", { also: [7] })]), "invalid");
-  });
-
-  test("only GMs import", () => {
-    const w = new World();
-    for (const user of [trusted, player])
-      w.rejects(user, request([item("npc", "A")]), "forbidden");
-    w.run(assistant, request([item("npc", "A")]));
-    assert.equal(w.state.entries[0].author, "assistant");
-  });
-
-  test("creates entries in the given order, above older ones, with sources and folders", () => {
-    const w = new World();
-    w.create(gm, "chronicle", { title: "Old" });
-    w.run(
-      gm,
-      request(
-        [
-          item("npc", "Mira", {
-            folder: "npc|nobres",
-            source: "JournalEntry.J.JournalEntryPage.1",
-            image: web("mira"),
-            notes: `![Map](${web("map")})`,
-          }),
-          item("place", "Porto", {
-            source: "JournalEntry.J.JournalEntryPage.2",
-          }),
-          item("chronicle", "Recap", { folder: "no such key" }),
-        ],
-        [{ key: "npc|nobres", kind: "npc", name: "Nobres" }],
-      ),
-    );
-    const [mira, porto, recap] = w.state.entries;
+    const npc = w.create(gm, "npc", { title: "Mira" });
+    const place = w.create(gm, "place", { title: "Porto" });
+    Object.assign(w.get(npc.id), { source: "JournalEntry.J.JournalEntryPage.1" });
+    Object.assign(w.get(place.id), {
+      source: "JournalEntry.J.JournalEntryPage.2",
+      also: ["JournalEntry.M.JournalEntryPage.3"],
+    });
+    const edited = w.edit(gm, place.id, { title: "Porto Velho" });
+    assert.equal(edited.title, "Porto Velho");
+    assert.equal(edited.source, "JournalEntry.J.JournalEntryPage.2");
+    assert.deepEqual(edited.also, ["JournalEntry.M.JournalEntryPage.3"]);
+    w.run(gm, { op: "delete", id: npc.id, revision: 1 });
     assert.deepEqual(
       w.state.entries.map((e) => e.title),
-      ["Mira", "Porto", "Recap", "Old"],
-    );
-    assert.deepEqual(w.state.folders, [
-      {
-        id: mira.folder,
-        kind: "npc",
-        name: "Nobres",
-        author: "gm",
-        created: NOW,
-      },
-    ]);
-    assert.equal(mira.source, "JournalEntry.J.JournalEntryPage.1");
-    assert.equal(mira.image, web("mira"));
-    assert.equal(porto.source, "JournalEntry.J.JournalEntryPage.2");
-    assert.equal(porto.folder, "");
-    assert.equal(recap.folder, "");
-    assert.ok(!("source" in recap));
-  });
-
-  test("reuses folders with the same name, ignoring case, within each kind", () => {
-    const w = new World();
-    const nobles = w.folder(player, "npc", "Nobres");
-    w.run(
-      gm,
-      request(
-        [
-          item("npc", "A", { folder: "a" }),
-          item("faction", "B", { folder: "b" }),
-          item("faction", "C", { folder: "c" }),
-        ],
-        [
-          { key: "a", kind: "npc", name: "NOBRES" },
-          { key: "b", kind: "faction", name: "Nobres" },
-          { key: "c", kind: "faction", name: "nobres" },
-        ],
-      ),
-    );
-    assert.equal(w.state.folders.length, 2);
-    const factions = w.state.folders[1];
-    assert.deepEqual(w.state.folders[0], nobles); // kept as the player named it
-    assert.deepEqual(
-      [factions.kind, factions.name, factions.author],
-      ["faction", "Nobres", "gm"],
-    );
-    const folderOf = (title) =>
-      w.state.entries.find((e) => e.title === title).folder;
-    assert.deepEqual(
-      [folderOf("A"), folderOf("B"), folderOf("C")],
-      [nobles.id, factions.id, factions.id],
+      ["Porto Velho"],
     );
   });
-
-  test("skips pages already imported, so repeating an import is safe", () => {
-    const w = new World();
-    const first = request([
-      item("npc", "A", { source: "s1" }),
-      item("npc", "B", { source: "s2" }),
-    ]);
-    w.run(gm, first);
-    w.edit(gm, w.state.entries[0].id, { title: "A, edited" });
-    w.run(gm, first);
-    assert.deepEqual(
-      w.state.entries.map((e) => e.title),
-      ["A, edited", "B"],
-    );
-    w.run(gm, request([...first.data, item("npc", "C", { source: "s3" })]));
-    assert.deepEqual(
-      w.state.entries.map((e) => e.title),
-      ["C", "A, edited", "B"],
-    );
-    assert.equal(w.state.entries[1].source, "s1"); // edits keep the source
-
-    const twice = new World();
-    twice.run(
-      gm,
-      request([
-        item("npc", "X", { source: "dup" }),
-        item("npc", "Y", { source: "dup" }),
-      ]),
-    );
-    assert.equal(twice.state.entries.length, 1);
-  });
-
-  test("refuses malformed or oversized requests as a whole", () => {
-    const w = new World();
-    const ok = item("npc", "A");
-    const folder = (key, kind, name) => ({ key, kind, name });
-    for (const action of [
-      request("nope"),
-      { op: "import", data: [ok] },
-      request(Array(501).fill(ok)),
-      request(
-        [ok],
-        Array.from({ length: 201 }, (_, i) => folder("k" + i, "npc", "F" + i)),
-      ),
-      request([], [folder("k", "achievement", "Trophies")]),
-      request([], [folder(1, "npc", "F")]),
-      request([], [null]),
-      request([], [folder("k", "npc", " ")]),
-      request([], [folder("k", "npc", "x".repeat(limits.folder + 1))]),
-      request([{ ...ok, source: "x".repeat(201) }]),
-      request([{ ...ok, source: 42 }]),
-      request([ok, { ...ok, title: "" }]),
-      request([item("place", "P", { folder: "k" })], [folder("k", "npc", "F")]),
-    ])
-      w.rejects(gm, action, "invalid");
-    w.rejects(gm, request([{ ...ok, kind: "dragon" }]), "forbidden");
-  });
-
-  test("accepts requests right at the limits", () => {
-    const w = new World();
-    w.run(
-      gm,
-      request(
-        Array.from({ length: 500 }, (_, i) =>
-          item("npc", "N" + i, { source: "s" + i }),
-        ),
-        Array.from({ length: 200 }, (_, i) => ({
-          key: "k" + i,
-          kind: "npc",
-          name: "F" + i,
-        })),
-      ),
-    );
-    assert.equal(w.state.entries.length, 500);
-    assert.equal(w.state.folders.length, 200);
-    w.run(
-      gm,
-      request([item("npc", "Long source", { source: "x".repeat(200) })]),
-    );
-    assert.equal(w.state.entries[0].source.length, 200);
-  });
-
-  test(
-    "refuses an empty item with an error code",
-    () => {
-      const w = new World();
-      w.rejects(gm, request([null]), "invalid");
-    },
-  );
 });
 
 describe("images", () => {
@@ -1538,21 +1365,8 @@ describe("immutability", () => {
       [gm, { op: "removeComment", id: theory.id, comment }],
       [gm, { op: "status", id: theory.id, status: "confirmed" }],
       [gm, { op: "heat", id: theory.id, heat: "hot" }],
-      [
-        gm,
-        {
-          op: "import",
-          folders: [{ key: "k", kind: "npc", name: "Nobres" }],
-          data: [{ kind: "npc", ...samples.npc, folder: "k", source: "s" }],
-        },
-      ],
       [other, w.editOf(npc.id, { title: "Mine" }), "forbidden"],
       [gm, { op: "move", ids: [npc.id, "ghost"], folder: "" }, "missing"],
-      [
-        gm,
-        { op: "import", folders: [], data: [{ kind: "npc", title: "" }] },
-        "invalid",
-      ],
     ];
     const state = deepFreeze(w.state);
     const snapshot = structuredClone(state);

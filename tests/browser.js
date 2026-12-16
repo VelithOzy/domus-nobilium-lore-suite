@@ -4,9 +4,9 @@
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { change } from "../scripts/model.js";
 
 const ID = "domus-nobilium-lore-suite";
-const FIXTURES = "tests/fixtures/export";
 const PICTURE = "assets/dusk.webp";
 const STORED = new RegExp("^modules/" + ID + "/storage/\\w+\\.webp$");
 const RAIL = {
@@ -36,7 +36,6 @@ const MSG = {
     "Only the GM and trusted players can add web images. Upload the image or use a Foundry path.",
   offline: "No GM is connected. You can read, but changes can't be saved.",
   retry: "Your draft is still here. Try again when a GM reconnects.",
-  nothing: "Nothing new to import with these choices.",
 };
 
 fs.mkdirSync("dist", { recursive: true });
@@ -55,7 +54,7 @@ await context.route("**/*", (route) => {
       contentType: "text/html",
       body: '<!DOCTYPE html><script type="module" src="/tests/foundry.js"></script>',
     });
-  // Imported and uploaded pictures don't exist here: they fail like a missing file would.
+  // Uploaded pictures don't exist here: they fail like a missing file would.
   if (!/^(tests|scripts|assets|styles)\//.test(path) || !fs.existsSync(path))
     return route.abort();
   return route.fulfill({ path });
@@ -222,7 +221,7 @@ async function shell() {
     );
     assert.equal(await player.locator(".rail nav .kind.selected").count(), 1);
   }
-  // Players can't create achievements; trusted players can. Only the GM imports.
+  // Players can't create achievements; trusted players can.
   assert.equal(await act(player, "new").count(), 0);
   await expectText(
     trusted.locator('.toolbar [data-act="new"]'),
@@ -231,12 +230,8 @@ async function shell() {
   await go(player, "npc");
   await expectText(player.locator('.toolbar [data-act="new"]'), "New NPC");
   await go(player, "achievement");
-  assert.equal(await gm.locator('.top-actions [data-act="import"]').count(), 1);
-  for (const p of [trusted, player])
-    assert.equal(await act(p, "import").count(), 0);
   await openPanel(player, act(player, "settings"));
   await expectText(sheetTitle(player), "Settings");
-  assert.equal(await act(player, "import").count(), 0);
   assert.equal(await act(player, "export").count(), 0);
   await closePanel(player);
   await noOverflow(player, "1440 empty");
@@ -392,247 +387,139 @@ async function achievements() {
   step("achievements: grant, revoke, roster, filters, search");
 }
 
-async function importJournals() {
+// Older worlds hold entries made from Foundry journal pages. They carry the page they came
+// from (`source`) and pages merged into them (`also`), and links may point at those pages.
+const page = (journal, id) => `JournalEntry.${journal}.JournalEntryPage.${id}`;
+const LEGACY = {
+  yara: page("NpcJournal00001", "YaraVenn00000001"),
+  ordem: page("OrgJournal00001", "OrdemBrasa000001"),
+  porto: page("PlaceJournal0001", "PortoCinza000001"),
+  portoMap: page("MapJournal000001", "PortoCinzaMap001"),
+  continente: page("MapJournal000001", "WorldMap00000001"),
+  teorias: page("TheoryJournal001", "Theory0000000001"),
+  areias: page("PreludeJournal01", "Prelude000000001"),
+};
+async function legacyEntries() {
   const { gm, trusted, player } = pages;
-  await gm.bringToFront();
-  await openPanel(gm, gm.locator('.top-actions [data-act="import"]'));
-  await expectText(sheetTitle(gm), "Import journals");
-  await gm.locator("#panel .dropzone").waitFor();
-  await expectText(act(gm, "pickDir"), "Choose exported folder");
-  await gm.locator("#importDir").setInputFiles(FIXTURES);
-  await gm.locator("form.plan").waitFor();
-  await expectContains(
-    gm.locator("form.plan .found"),
-    "Journals: 6 · Pages: 8",
-  );
-  await expectText(
-    gm.locator("#panel .warn"),
-    "Files left out because they aren't Foundry journal exports: 1",
-  );
-  assert.deepEqual(await texts(gm.locator("form.plan tr.path th")), [
-    "Histórias dos Jogadores",
-    "Mundo e Lore",
-    "Pessoas e Facções",
-  ]);
-  const plan = () =>
-    gm
-      .locator("form.plan tbody tr:not(.path)")
-      .evaluateAll((rows) =>
-        Object.fromEntries(
-          rows.map((r) => [
-            r.querySelector("td b").textContent,
-            r.querySelector('input[name^="target:"]').value,
-          ]),
-        ),
-      );
-  assert.deepEqual(await plan(), {
-    "Prelúdio dos Jogadores": "prelude",
-    Teorias: "theory",
-    Locations: "place",
-    Maps: "place",
-    NPCs: "npc",
-    Organizations: "faction",
-  });
-  const row = (name) =>
-    gm
-      .locator("form.plan tbody tr")
-      .filter({ has: gm.locator("td > b", { hasText: exact(name) }) });
-  assert.equal(
-    await row("NPCs")
-      .locator('[role=option][data-value="skip"]')
-      .getAttribute("data-label"),
-    "Don't import",
-  );
-  // The page players can't see stays out unless asked for.
-  await expectText(row("NPCs").locator("td small"), "Hidden from players: 1");
-  await expectText(row("NPCs").locator("td.num"), "1");
-  const summary = gm.locator("#importSummary");
-  await expectText(
-    summary,
-    "Will create up to 1 Preludes, 1 Theories, 3 Places, 1 NPCs, 1 Factions",
-  );
-  await gm.locator("#hidden").check();
-  await expectText(row("NPCs").locator("td.num"), "2");
-  assert.equal(await row("NPCs").locator("td small").count(), 0);
-  await expectText(
-    summary,
-    "Will create up to 1 Preludes, 1 Theories, 3 Places, 2 NPCs, 1 Factions",
-  );
-  await gm.locator("#hidden").uncheck();
-  await expectText(
-    summary,
-    "Will create up to 1 Preludes, 1 Theories, 3 Places, 1 NPCs, 1 Factions",
-  );
+  // Built with the model, then given their Foundry pages, as an import used to leave them.
+  const admin = { id: "gm", role: 4, isGM: true };
+  let n = 0,
+    state = { entries: [], folders: await folders() };
+  const run = (action) =>
+    (state = change(
+      state,
+      action,
+      admin,
+      [admin],
+      () => "Legacy" + String(++n).padStart(10, "0"),
+      Date.now() - 86400000,
+    ));
+  run({ op: "folder", kind: "prelude", name: "Prelúdio dos Jogadores" });
+  const preludes = state.folders.at(-1).id;
+  const seed = [
+    [
+      "npc",
+      {
+        title: "Yara Venn",
+        relation: "neutral",
+        dead: true,
+        occupation: "Capitã do porto",
+        affiliation: "Ordem da Brasa",
+        notes: "Serve a [Ordem da Brasa](@JournalEntry.OrgJournal00001).",
+      },
+      { source: LEGACY.yara },
+    ],
+    [
+      "faction",
+      { title: "Ordem da Brasa", leader: "Ancião Tor" },
+      { source: LEGACY.ordem },
+    ],
+    [
+      "place",
+      { title: "Porto Cinza", region: "Costa Cinza" },
+      { source: LEGACY.porto, also: [LEGACY.portoMap] },
+    ],
+    ["place", { title: "Continente" }, { source: LEGACY.continente }],
+    [
+      "theory",
+      { title: "O farol mente", body: "Ninguém acende o farol." },
+      { source: LEGACY.teorias },
+    ],
+    [
+      "prelude",
+      {
+        title: "Areias",
+        folder: preludes,
+        body: `Partiu de [Porto Cinza](@${LEGACY.portoMap}) com [Yara](@${LEGACY.yara}).`,
+      },
+      { source: LEGACY.areias },
+    ],
+  ];
+  for (const [kind, data, from] of seed) {
+    run({ op: "create", kind, data });
+    Object.assign(state.entries[0], from);
+  }
+  const seeded = { folders: { folders: state.folders } };
+  for (const e of state.entries)
+    (seeded["entries-" + e.kind] ??= { entries: [] }).entries.push(e);
+  await gm.evaluate((w) => window.publish({ world: w }), seeded);
 
-  // Row menus: skip by click, Escape closes only the menu, restore by keyboard.
-  const theories = row("Teorias").locator(".menu");
-  await choose(theories, "skip");
-  await eventually(async () =>
-    assert.match(await row("Teorias").getAttribute("class"), /\boff\b/),
-  );
-  assert.ok(
-    await row("Teorias").locator('input[name^="folder:"]').isDisabled(),
-  );
-  await expectText(
-    summary,
-    "Will create up to 1 Preludes, 3 Places, 1 NPCs, 1 Factions",
-  );
-  await theories.locator(".menu-button").click();
-  await theories.locator(".menu-list").waitFor();
-  await gm.keyboard.press("Escape");
-  await theories.locator(".menu-list").waitFor({ state: "hidden" });
-  assert.ok(
-    await gm.locator("form.plan").isVisible(),
-    "Escape keeps the import open",
-  );
-  assert.ok(
-    await isFocused(theories.locator(".menu-button")),
-    "focus returns to the trigger",
-  );
-  // skip → npc → faction → pantheon → place → theory
-  await chooseByKeys(gm, theories, [
-    "ArrowDown",
-    "ArrowDown",
-    "ArrowDown",
-    "ArrowDown",
-    "ArrowDown",
-  ]);
-  assert.equal((await plan()).Teorias, "theory");
-  await expectText(
-    summary,
-    "Will create up to 1 Preludes, 1 Theories, 3 Places, 1 NPCs, 1 Factions",
-  );
-  await screenshot(gm, "ui-import.png");
-
-  await gm.locator("form.plan button[type=submit]").click();
-  await gm.locator("#panel .import.done").waitFor();
-  await expectText(
-    gm.locator("#panel .import.done .lede"),
-    "Import finished. Entries created: 6.",
-  );
-  const tally = await gm
-    .locator("#panel .tally-list li")
-    .evaluateAll((items) =>
-      Object.fromEntries(
-        items.map((li) => [
-          li.querySelector("button").textContent.trim(),
-          li.querySelector("b").textContent,
-        ]),
-      ),
-    );
-  assert.deepEqual(tally, {
-    Preludes: "1",
-    Theories: "1",
-    Places: "2",
-    NPCs: "1",
-    Factions: "1",
-  });
-  const notes = await texts(gm.locator("#panel .import.done ul.notes li"));
-  assert.ok(
-    notes.includes("Hidden from players, left out: 1"),
-    notes.join(" | "),
-  );
-  assert.ok(
-    notes.includes("Images with addresses that can't be shown here: 1"),
-    notes.join(" | "),
-  );
-  await act(gm, "goto", "npc").click();
-  await gm.locator("#panel").waitFor({ state: "hidden" });
-  await expectText(heading(gm), "NPCs");
-  await expectTexts(gm.locator("#list article h2"), ["Yara Venn"]);
-
-  // The NPC: dead marker, Simple Quest facts, secrets stripped, links followed.
+  // Links resolve by the page, by a merged page and by the journal that holds the page.
   await player.bringToFront();
-  await go(player, "npc");
-  await eventually(async () =>
-    assert.match(
-      await card(player, "Yara Venn").getAttribute("class"),
-      /\bdead\b/,
-    ),
-  );
-  await card(player, "Yara Venn").locator(".died").waitFor();
-  await open(player, "Yara Venn");
-  const facts = await player
-    .locator("#panel dl.facts > div")
-    .evaluateAll((rows) =>
-      Object.fromEntries(
-        rows.map((r) => [
-          r.querySelector("dt").textContent,
-          r.querySelector("dd").textContent,
-        ]),
-      ),
-    );
-  assert.deepEqual(facts, {
-    "Role or occupation": "Capitã do porto",
-    Affiliation: "Ordem da Brasa",
-  });
+  await go(player, "prelude");
+  await open(player, "Areias");
+  await player
+    .locator("#panel .prose button.link", { hasText: "Porto Cinza" })
+    .click();
+  await expectText(sheetTitle(player), "Porto Cinza");
+  await expectContains(player.locator("#panel dl.facts"), "Costa Cinza");
+  await player.locator('#panel [aria-label="Back to Areias"]').click();
+  await player
+    .locator("#panel .prose button.link", { hasText: "Yara" })
+    .click();
+  await expectText(sheetTitle(player), "Yara Venn");
   await expectText(player.locator("#panel .tag.dead"), "Dead");
-  const prose = clean(await player.locator("#panel .prose").textContent());
-  assert.ok(prose.includes("Comandou o porto por vinte anos."), prose);
-  assert.ok(prose.includes("Idade: 41"), prose);
-  assert.ok(!prose.includes("GM only"), "secret section stripped");
   await player
     .locator("#panel .prose button.link", { hasText: "Ordem da Brasa" })
     .click();
   await expectText(sheetTitle(player), "Ordem da Brasa");
   await expectContains(player.locator("#panel dl.facts"), "Ancião Tor");
-  await player.locator('#panel [aria-label="Back to Yara Venn"]').click();
-  await expectText(sheetTitle(player), "Yara Venn");
-  await closePanel(player);
-
-  // A map with a place's name joins that place.
-  await go(player, "place");
-  await expectTexts(player.locator("#list article h2"), [
-    "Continente",
-    "Porto Cinza",
-  ]);
-  await open(player, "Porto Cinza");
-  await expectContains(player.locator("#panel dl.facts"), "Costa Cinza");
-  const sections = await texts(player.locator("#panel .prose h3"));
-  assert.deepEqual(sections, ["Na campanha", "Points of interest"]);
-  const points = await texts(player.locator("#panel .prose li"));
-  assert.ok(points.includes("Farol — Aceso toda noite."), points.join(" | "));
-  assert.ok(
-    !points.some((p) => p.includes("Esconderijo")),
-    "hidden marker left out",
-  );
-  assert.equal(
-    (await stored("place", "Porto Cinza")).image,
-    "worlds/test/maps/porto-cinza.webp",
-  );
+  for (const title of ["Yara Venn", "Areias"]) {
+    await player.keyboard.press("Escape");
+    await expectText(sheetTitle(player), title);
+  }
   await closePanel(player);
   await go(player, "achievement");
 
-  // Importing the same folder again adds nothing.
+  // Editing keeps the pages an entry came from; deleting works as for any entry.
   await gm.bringToFront();
-  await openPanel(gm, gm.locator('.top-actions [data-act="import"]'));
-  await gm.locator("#importDir").setInputFiles(FIXTURES);
-  await gm.locator("form.plan").waitFor();
-  await expectText(
-    row("NPCs").locator("td small").first(),
-    "Already imported: 1",
+  await go(gm, "place");
+  await expectTexts(gm.locator("#list article h2"), [
+    "Continente",
+    "Porto Cinza",
+  ]);
+  await open(gm, "Porto Cinza");
+  await openPanel(gm, gm.locator('#panel [data-act="edit"]'));
+  await gm.locator('#panel [name="region"]').fill("Costa Cinzenta");
+  await save(gm);
+  await eventually(async () => {
+    const porto = await stored("place", "Porto Cinza");
+    assert.equal(porto.region, "Costa Cinzenta");
+    assert.equal(porto.source, LEGACY.porto);
+    assert.deepEqual(porto.also, [LEGACY.portoMap]);
+  });
+  const continente = (await stored("place", "Continente")).id;
+  await open(gm, "Continente");
+  await act(gm, "delete", continente).click();
+  await eventually(async () =>
+    assert.equal(await stored("place", "Continente"), undefined),
   );
-  await expectText(
-    row("Locations").locator("td small").first(),
-    "Already imported: 1",
-  );
-  // The map page merged into "Porto Cinza" counts as imported too, so nothing is new.
-  await expectText(row("Maps").locator("td small").first(), "Already imported: 2");
-  await expectText(summary, "Pick where at least one journal goes.");
-  await gm.locator("form.plan button[type=submit]").click();
-  await expectText(gm.locator("#panel [role=alert]"), MSG.nothing);
-  assert.equal(await gm.locator("#panel .import.done").count(), 0);
-  // This world's journals.
-  await act(gm, "pickWorld").click();
-  await expectContains(gm.locator("form.plan .found"), "This world");
-  assert.deepEqual(await plan(), { História: "chronicle" });
-  await expectTexts(gm.locator("form.plan tr.path th"), ["Diário / Mundo"]);
-  await closePanel(gm);
-  for (const p of [trusted, player])
-    assert.equal(await act(p, "import").count(), 0);
-  step(
-    "import: plan, hidden pages, result, conversions, re-import, world journals",
-  );
+  await gm.locator("#panel").waitFor({ state: "hidden" });
+  await expectTexts(gm.locator("#list article h2"), ["Porto Cinza"]);
+  await go(gm, "achievement");
+  for (const p of [gm, trusted, player])
+    assert.equal(await p.locator('[data-act="import"]').count(), 0);
+  step("legacy entries: links by Foundry page, edit keeps the source, delete");
 }
 
 async function foldersAndMenus() {
@@ -967,7 +854,7 @@ async function lore() {
   await player.locator('#panel [aria-label="Back to Arrival"]').click();
   await expectText(sheetTitle(player), "Arrival");
   await closePanel(player);
-  // The imported prelude's @UUID link points at the imported NPC too.
+  // A link to the Foundry page an entry came from opens that entry.
   await open(player, "Areias");
   await player
     .locator("#panel .prose button.link", { hasText: "Yara" })
@@ -1382,7 +1269,7 @@ try {
   }
   await shell();
   await achievements();
-  await importJournals();
+  await legacyEntries();
   await foldersAndMenus();
   await theories();
   await lore();

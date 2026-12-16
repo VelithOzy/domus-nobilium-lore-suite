@@ -75,48 +75,12 @@ A picture is optional. Without one, the card shows the initials.
 
 GMs and Trusted Players can also add web images by typing an `https` address in the image path field. Players keep web images already in an entry but can't add new ones.
 
-## Import Foundry journals (GM)
-
-Bring in journals written in Foundry, including Simple Quest pages. Your Foundry journals are not changed.
-
-1. In Foundry's Journal sidebar, right-click a journal and choose **Export Data**. It saves as a JSON file. Repeat for each journal, in subfolders if you like.
-2. In the journal, select **Import**. It's also under **Settings → Import Foundry journals**.
-3. Select **Choose exported folder** (subfolders become groups), **Choose JSON files** or **Read this world's journals**, or drop the folder on the window.
-4. Each journal becomes a row. Pick **Import as** (a kind, or **Don't import**) and a **Folder**.
-5. Select **Import**. Nothing is saved before this.
-
-Default kind, from the journal's name:
-
-- **NPCs** — NPCs, PNJs, Personagens, Characters, Pessoas, People
-- **Factions** — Organizations, Organizações, Facções, Factions, Guilds
-- **Pantheons** — Panteões, Deuses, Gods, Religion
-- **Places** — Locations, Locais, Lugares, Cidades, Regions, Maps, Mapas, Places
-- **Theories** — Teorias, Theories
-- **Preludes** — Prelúdios, Desvios, Background, Contos, Histórias dos Jogadores
-- **Don't import** — Quem é Quem, Índice, Index, Who's who
-- **Chronicles** — anything else
-
-The folder defaults to the journal's name. It stays empty when the name is only a kind, such as NPCs, Teorias or Maps.
-
-What the import does:
-
-- Reads text and image pages. Pages with no text or image are skipped.
-- Fills entity fields from Simple Quest fact panels and leading bold "Label:" lines, such as Ocupação, Facção or Líder. Other facts become bold "Label: value" lines at the top of the notes.
-- Uses the first picture on an entity page as its picture.
-- Turns `@UUID` links to journals and pages into links inside this journal.
-- Removes secret sections that haven't been revealed.
-- Leaves out pages players can't see in Foundry, unless you tick **Include pages players can't see in Foundry**. Everything imported is visible to all players.
-- Marks an NPC as dead when its name carries a marker such as "(💀)" or "(morto)", and drops the marker. Imported NPCs start as Neutral.
-- Merges a map imported as a Place into the place with the same name: the map becomes its picture if it has none, and Simple Quest map pins become points of interest.
-- Skips pages already imported, so you can import the same folder again after adding pages.
-- Lists shortened texts and images whose addresses can't be shown.
-
 ## Permissions and storage
 
 - All entries are visible to the group.
 - **Players** can create NPCs, factions, pantheons, places, theories, preludes, chronicles and folders, vote and comment. They can edit or delete their own entries, folders and comments.
 - **Trusted Players** can also create achievements and add web images.
-- **GMs** can moderate all content, grant achievements, set verdicts and hints, change an entry's author and import journals.
+- **GMs** can moderate all content, grant achievements, set verdicts and hints and change an entry's author.
 - A GM must be connected to save changes. Without one, everyone can still read. A failed save keeps the draft open so you can try again when a GM reconnects.
 
 The journal is stored in world settings. Foundry controls file browsing and uploads through role permissions. Built-in relics work without those permissions. Uploads are stored with the module's persistent files. The GM can select **Download journal backup** under **Settings**. It includes text and image paths, not the image files. Keep a separate backup of the world and files.
@@ -130,7 +94,6 @@ Em **Módulos adicionais → Instalar módulo**, cole o endereço do manifesto a
 - **Conquistas** — o mestre pode adicionar nove conquistas iniciais em português. Jogadores de confiança também podem criar conquistas. Só o mestre concede: clique no retrato redondo do jogador na conquista para conceder ou retirar. O retrato é a imagem do personagem atribuído, senão o avatar, senão as iniciais. O jogador vê **Conquista desbloqueada**.
 - **Teorias** — vote, discuta e aguarde o **Veredito** do mestre (**Em discussão**, **Confirmada** ou **Refutada**). O mestre também pode dar uma dica de quente ou frio, que todos veem como selo.
 - **Imagens** — **Relíquias incluídas**, **Arquivos do Foundry**, **Enviar imagem** (com recorte no formato da imagem do registro) ou **Caminho da imagem no Foundry**. Só o mestre e jogadores de confiança adicionam imagens da web.
-- **Importar (mestre)** — no Foundry, clique com o botão direito em cada diário e use **Exportar dados**. No diário, use **Importar** e escolha **Escolher pasta exportada**, **Escolher arquivos JSON** ou **Ler diários deste mundo**, ou solte a pasta. Em cada linha, escolha **Importar como** (ou **Não importar**) e a **Pasta**. Nada é salvo antes de confirmar. Páginas já importadas são puladas.
 
 Tudo no diário é visível para o grupo. Para salvar, um mestre precisa estar conectado.
 

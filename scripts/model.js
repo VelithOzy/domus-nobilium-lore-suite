@@ -65,7 +65,7 @@ export function validImage(path) {
     return false;
   }
 }
-// Web images are accepted from the GM and trusted players. Imported journals often use them.
+// Web images are accepted from the GM and trusted players.
 export function remoteImage(path) {
   if (typeof path !== "string" || path.length > 512 || /["'<>\s\\]/.test(path))
     return false;
@@ -156,7 +156,7 @@ export function change(state, action, user, users, uuid, now = Date.now()) {
     );
     return id;
   };
-  const create = (kind, input, extra = {}) => {
+  const create = (kind, input) => {
     requireThat(kinds.includes(kind) && mayCreate(user, kind), "forbidden");
     entries.unshift({
       id: uuid(),
@@ -167,7 +167,6 @@ export function change(state, action, user, users, uuid, now = Date.now()) {
       ...details(input, kind, user),
       folder: folderFor(kind, input.folder),
       ...extras(kind),
-      ...extra,
     });
   };
   const folderName = (kind, name, except) => {
@@ -200,44 +199,6 @@ export function change(state, action, user, users, uuid, now = Date.now()) {
       for (const input of action.data.slice().reverse())
         create("achievement", input);
       break;
-    case "import": {
-      requireThat(user.isGM, "forbidden");
-      requireThat(
-        Array.isArray(action.data) &&
-          action.data.length <= 500 &&
-          action.data.every((x) => x && typeof x === "object") &&
-          Array.isArray(action.folders) &&
-          action.folders.length <= 200,
-      );
-      const keys = new Map();
-      for (const f of action.folders) {
-        requireThat(filed.includes(f?.kind) && typeof f.key === "string");
-        const name = clean(f.name, limits.folder, true);
-        let folder = folders.find((x) => x.kind === f.kind && same(x.name, name));
-        if (!folder) {
-          folder = { id: uuid(), kind: f.kind, name, author: user.id, created: now };
-          folders.push(folder);
-        }
-        keys.set(f.key, folder.id);
-      }
-      const sources = new Set(entries.flatMap((x) => [x.source, ...(x.also ?? [])]).filter(Boolean));
-      for (const input of action.data.slice().reverse()) {
-        const source = clean(input?.source ?? "", 200);
-        // Pages merged into this one (a map folded into its place) count as imported too.
-        const also = input.also ?? [];
-        requireThat(Array.isArray(also) && also.length <= 50);
-        const merged = also.map((x) => clean(x, 200)).filter(Boolean);
-        if (source && sources.has(source)) continue;
-        sources.add(source);
-        for (const x of merged) sources.add(x);
-        create(
-          input.kind,
-          { ...input, folder: keys.get(input.folder) ?? "" },
-          { ...(source ? { source } : {}), ...(merged.length ? { also: merged } : {}) },
-        );
-      }
-      break;
-    }
     case "folder":
       requireThat(
         filed.includes(action.kind) && mayCreate(user, action.kind),

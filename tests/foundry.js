@@ -29,30 +29,6 @@ const users = [
     publish({ doc: id, changed: { flags: { [ns]: { [k]: v } } } }),
 }));
 const route = (path) => "/" + path;
-const page = (id, name, html, extra = {}) => ({
-  _id: id,
-  name,
-  type: "text",
-  sort: 0,
-  ownership: { default: -1 },
-  text: { content: html },
-  ...extra,
-});
-const journals = [
-  {
-    _id: "WorldLore0000001",
-    name: "História",
-    folder: "f1",
-    ownership: { default: 2 },
-    pages: [
-      page(
-        "Calamity00000001",
-        "A Calamidade",
-        "<h2>Antes</h2><p>Os deuses lutaram.</p><ul><li><p>Vasselheim resistiu</p></li></ul>",
-      ),
-    ],
-  },
-];
 window.foundry = {
   utils: {
     getRoute: route,
@@ -78,14 +54,6 @@ window.game = {
     contents: users,
     activeGM: users[0],
     get: (id) => users.find((u) => u.id === id),
-  },
-  journal: {
-    contents: journals.map((data) => ({
-      uuid: "JournalEntry." + data._id,
-      name: data.name,
-      folder: { name: "Mundo", folder: { name: "Diário", folder: null } },
-      toObject: () => structuredClone(data),
-    })),
   },
   settings: {
     register: (ns, k, s) => {
