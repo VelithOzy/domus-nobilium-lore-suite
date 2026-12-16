@@ -247,9 +247,13 @@ async function achievements() {
   const { gm, trusted, player } = pages;
   await gm.bringToFront();
   await expectText(act(gm, "starter"), "Add 9 starter achievements");
+  assert.equal(await gm.locator("#list .empty img").count(), 0);
   await act(gm, "starter").click();
   for (const p of [gm, trusted, player])
     await expectCount(p.locator(".medal"), 9);
+  // The starter set has no pictures: every seal shows the trophy.
+  await expectCount(gm.locator(".medal .seal > svg"), 9);
+  assert.equal(await gm.locator(".medal .seal img").count(), 0);
   await expectText(
     gm.locator(".rail nav .kind[data-id=achievement] small"),
     "0/9",
@@ -388,8 +392,66 @@ async function achievements() {
   await expectTexts(gm.locator("#list .medal h2"), ["Dragonheart"]);
   await gm.locator("#search").fill("");
   await expectCount(gm.locator(".medal"), 9);
+  await seals();
   await screenshot(gm, "ui-achievements.png");
   step("achievements: grant, revoke, roster, filters, search");
+}
+
+// Achievement pictures sit in a square frame; without one, or with a bundled icon of an
+// earlier version or a missing file, the frame shows the trophy.
+async function seals() {
+  const { gm } = pages;
+  const relic = "modules/" + ID + "/assets/relic-3.webp";
+  const art = "modules/" + ID + "/" + PICTURE;
+  const asked = [];
+  const listen = (request) => asked.push(request.url());
+  context.on("request", listen);
+  await gm.evaluate(
+    async ([id, images]) => {
+      const journal = structuredClone(game.settings.get(id, "journal"));
+      for (const e of journal.entries)
+        if (e.title in images) e.image = images[e.title];
+      await game.settings.set(id, "journal", journal);
+    },
+    [
+      ID,
+      {
+        "First Blood": relic,
+        Dragonheart: art,
+        "Kingmaker": "worlds/test/missing.webp",
+      },
+    ],
+  );
+  const picture = medal(gm, "Dragonheart").locator(".seal img");
+  await picture.waitFor();
+  await eventually(async () => {
+    const box = await medal(gm, "Dragonheart").locator(".seal").boundingBox();
+    const img = await picture.boundingBox();
+    assert.ok(Math.abs(box.width - box.height) < 0.5, "the seal is square");
+    assert.ok(box.width - img.width <= 2.5, "the picture fills the seal");
+    assert.ok(await picture.evaluate((el) => el.complete && el.naturalWidth > 0));
+  });
+  for (const title of ["First Blood", "Kingmaker"])
+    await eventually(async () => {
+      assert.equal(await medal(gm, title).locator(".seal img").count(), 0, title);
+      assert.equal(await medal(gm, title).locator(".seal > svg").count(), 1, title);
+    });
+  const radius = await medal(gm, "Dragonheart")
+    .locator(".seal")
+    .evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius));
+  assert.ok(radius <= 6, `the seal has square corners, got ${radius}px`);
+  context.off("request", listen);
+  assert.ok(!asked.some((url) => url.includes("relic")), "bundled icons are never requested");
+  // The editor shows no picture for the bundled icon, and saving drops it.
+  await openPanel(gm, medal(gm, "First Blood").locator(".hit"));
+  await gm.locator('#panel [data-act="edit"]').click();
+  await gm.locator('#panel [name="image"]').waitFor({ state: "attached" });
+  assert.equal(await gm.locator('#panel [name="image"]').inputValue(), "");
+  await gm.locator("#panel #current .seal > svg").waitFor();
+  await save(gm);
+  await eventually(async () =>
+    assert.equal((await stored("achievement", "First Blood")).image, ""),
+  );
 }
 
 async function importJournals() {
@@ -1052,6 +1114,7 @@ async function images() {
     window.uploads = [];
     picker.uploadPersistent = (id, path, file, ...rest) => {
       window.uploads.push(file.name);
+      window.uploaded = file;
       return upload(id, path, file, ...rest);
     };
   });
@@ -1124,6 +1187,39 @@ async function images() {
   await gm.locator("#picker").waitFor({ state: "hidden" });
   await closePanel(gm);
   assert.equal(await uploads(), 1);
+  // An achievement crops to a square, previewed in its square seal.
+  await go(gm, "achievement");
+  await newEntry(gm, "Stormcaller", { subtitle: "Survive the tempest." });
+  await gm.locator('#panel [data-act="image"]').click();
+  await gm.locator("#file").setInputFiles(PICTURE);
+  await eventually(async () => {
+    const box = await gm.locator("#cropper .crop-window").boundingBox();
+    assert.ok(
+      box.width > 0 && Math.abs(box.width - box.height) < 0.5,
+      `achievement crop is 1:1, got ${box.width}x${box.height}`,
+    );
+  });
+  for (const sel of ["#cropper .crop-window", "#cropper .crop-previews .seal"]) {
+    const radius = await gm
+      .locator(sel)
+      .evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius));
+    assert.ok(radius <= 6, `${sel} is square, got ${radius}px`);
+  }
+  await gm.locator('#cropper [data-crop="apply"]').click();
+  await gm.locator("#cropper").waitFor({ state: "hidden" });
+  assert.match(await gm.locator('#panel [name="image"]').inputValue(), STORED);
+  // A full square: the corners are kept, not cleared to a circle.
+  const [w, h, corner] = await gm.evaluate(async () => {
+    const bitmap = await createImageBitmap(window.uploaded);
+    const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+    ctx.drawImage(bitmap, 0, 0);
+    return [bitmap.width, bitmap.height, ctx.getImageData(0, 0, 1, 1).data[3]];
+  });
+  assert.equal(w, h, "the stored achievement picture is square");
+  assert.equal(corner, 255, "the corner is opaque");
+  await gm.locator("#panel #current .seal").waitFor();
+  await gm.locator("#panel .crop-open").waitFor();
+  await closePanel(gm);
   step("images: permissions, web images, upload with crop, cancel");
 }
 

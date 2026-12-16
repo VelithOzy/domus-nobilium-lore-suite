@@ -18,7 +18,7 @@ import {
   mayCreate,
   mayEdit,
   mayFolder,
-  relic,
+  oldRelic,
   validImage,
   remoteImage,
   anyImage,
@@ -31,6 +31,9 @@ import {
   firstImage,
   minutes,
   plural,
+  picture,
+  seal,
+  form as editor,
 } from "../scripts/render.js";
 import { translate, templates } from "../scripts/text.js";
 
@@ -48,13 +51,16 @@ const users = [gm, assistant, trusted, player, other, nobody];
 // The least trusted account that may create each kind.
 const authorOf = (kind) => (kind === "achievement" ? trusted : player);
 const web = (name) => `https://images.example/${name}.png`;
+// A bundled icon that earlier versions stored on achievements. The file no longer exists.
+const relic = (i) => "modules/domus-nobilium-lore-suite/assets/relic-" + i + ".webp";
+const medalArt = "worlds/test/first-blood.webp";
 
 // One valid editor submission per kind.
 const samples = {
   achievement: {
     title: "First Blood",
     subtitle: "Win your first battle.",
-    image: relic(0),
+    image: medalArt,
   },
   npc: { title: "Mira Velith", relation: "neutral" },
   faction: { title: "House Velith" },
@@ -279,7 +285,7 @@ describe("creating entries", () => {
       revision: 1,
       title: "First Blood",
       subtitle: "Win your first battle.",
-      image: relic(0),
+      image: medalArt,
       folder: "",
       awards: [],
     });
@@ -414,9 +420,11 @@ describe("creating entries", () => {
     assert.equal(w.create(player, "npc", { dead: 1 }).dead, false);
   });
 
-  test("achievements need a picture, entities may go without, lore has none", () => {
+  test("achievements and entities may go without a picture, lore has none", () => {
     const w = new World();
-    for (const image of ["", undefined, "trophy.txt"])
+    for (const image of ["", undefined, null])
+      assert.equal(w.create(trusted, "achievement", { image }).image, "");
+    for (const image of ["trophy.txt", "../escape.png", 7])
       w.rejects(
         trusted,
         {
@@ -442,7 +450,7 @@ describe("creating entries", () => {
     }
     for (const kind of sections.lore)
       assert.ok(
-        !("image" in w.create(player, kind, { image: relic(1) })),
+        !("image" in w.create(player, kind, { image: "icons/svg/eye.svg" })),
         kind,
       );
   });
@@ -669,11 +677,7 @@ describe("editing and deleting", () => {
 
 describe("achievements", () => {
   const starters = (lang) =>
-    templates(lang).map(([title, subtitle], i) => ({
-      title,
-      subtitle,
-      image: relic(i),
-    }));
+    templates(lang).map(([title, subtitle]) => ({ title, subtitle }));
 
   test("the GM adds the nine starter achievements once, in order, in either language", () => {
     for (const lang of ["en", "pt-BR"]) {
@@ -688,6 +692,7 @@ describe("achievements", () => {
       for (const e of w.state.entries) {
         assert.equal(e.kind, "achievement");
         assert.equal(e.author, "gm");
+        assert.equal(e.image, "");
         assert.deepEqual(e.awards, []);
       }
       w.rejects(gm, { op: "starter", data }, "forbidden");
@@ -703,12 +708,34 @@ describe("achievements", () => {
       gm,
       {
         op: "starter",
-        data: [...data.slice(1), { title: "No image", subtitle: "x" }],
+        data: [...data.slice(1), { title: "No subtitle", subtitle: " " }],
       },
       "invalid",
     );
     w.create(trusted, "achievement");
     w.rejects(gm, { op: "starter", data }, "forbidden");
+  });
+
+  test("a bundled icon from an earlier version is dropped, never stored again", () => {
+    for (const i of [0, 4, 8]) assert.equal(oldRelic(relic(i)), true);
+    for (const path of [
+      "",
+      undefined,
+      medalArt,
+      "modules/domus-nobilium-lore-suite/assets/dusk.webp",
+      "modules/other-module/assets/relic-0.webp",
+      "worlds/test/relic-0.webp",
+      relic(1) + "?v=2",
+    ])
+      assert.equal(oldRelic(path), false, String(path));
+    const w = new World();
+    assert.equal(w.create(trusted, "achievement", { image: relic(2) }).image, "");
+    // A world saved by an earlier version still holds the path until the entry is saved.
+    const old = w.create(trusted, "achievement");
+    old.image = relic(3);
+    assert.equal(w.edit(trusted, old.id, { subtitle: "Edited." }).image, "");
+    const kept = w.create(trusted, "achievement");
+    assert.equal(w.edit(trusted, kept.id, { subtitle: "Edited." }).image, medalArt);
   });
 
   test("only GMs award and revoke; awarding twice changes nothing", () => {
@@ -1208,7 +1235,7 @@ describe("import", () => {
 describe("images", () => {
   test("validImage accepts relative Foundry paths and nothing that escapes them", () => {
     for (const path of [
-      relic(0),
+      "modules/domus-nobilium-lore-suite/assets/dusk.webp",
       "icons/svg/eye.svg",
       "worlds/test/An Album/óleo.webp",
       "a%20b.PNG",
@@ -1283,7 +1310,7 @@ describe("images", () => {
   });
 
   test("anyImage is either kind of image", () => {
-    assert.equal(anyImage(relic(0)), true);
+    assert.equal(anyImage("icons/svg/eye.svg"), true);
     assert.equal(anyImage(web("a")), true);
     assert.equal(anyImage("http://images.example/a.png"), false);
     assert.equal(anyImage("../a.png"), false);
@@ -1645,6 +1672,37 @@ describe("render helpers", () => {
     assert.equal(firstImage("no images"), "");
     assert.equal(minutes(""), 1);
     assert.equal(minutes("word ".repeat(400)), 2);
+  });
+
+  test("achievements show their picture in a seal, or the trophy without one", () => {
+    const route = (path) => "/routed/" + path;
+    const art = seal(medalArt, route, "big");
+    assert.match(art, /^<span class="seal big"><img [^>]*src="\/routed\/worlds\/test\/first-blood\.webp"[^>]*><\/span>$/);
+    for (const path of ["", undefined, relic(0), "../escape.png"]) {
+      const empty = seal(path, route);
+      assert.ok(empty.startsWith('<span class="seal ">'), String(path));
+      assert.ok(!empty.includes("<img"), String(path));
+      assert.ok(empty.includes("<svg"), String(path));
+    }
+    // Bundled icons from earlier versions are never requested.
+    assert.equal(picture(relic(5), route), "");
+    assert.match(picture(medalArt, route), /^<img /);
+  });
+
+  test("the achievement editor treats a bundled icon as no picture", () => {
+    const route = (path) => "/routed/" + path;
+    const t = (key) => key;
+    const old = { kind: "achievement", title: "Old", subtitle: "x", image: relic(1) };
+    const html = editor("achievement", old, t, route);
+    assert.ok(html.includes('<input name="image" type="hidden" value="">'));
+    assert.ok(!html.includes("relic"));
+    assert.ok(html.includes('data-act="noImage"'));
+    const fresh = editor("achievement", undefined, t, route);
+    assert.ok(fresh.includes('<input name="image" type="hidden" value="">'));
+    assert.ok(!fresh.includes("<img"));
+    const kept = editor("achievement", { ...old, image: medalArt }, t, route);
+    assert.ok(kept.includes(`value="${medalArt}"`));
+    assert.ok(kept.includes('src="/routed/' + medalArt + '"'));
   });
 });
 

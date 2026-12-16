@@ -61,9 +61,6 @@ img.crop-img {
     0 0 0 1px rgba(241, 210, 147, 0.9),
     0 0 0 100vmax rgba(10, 8, 11, 0.72);
 }
-.crop-window.round {
-  border-radius: 50%;
-}
 /* Thirds while dragging, to help place a face or a horizon. */
 .crop-window::after {
   content: "";
@@ -146,14 +143,6 @@ img.crop-img {
 .crop-card.place,
 .crop-card.medals {
   width: 100%;
-}
-.crop-round {
-  position: relative;
-  display: block;
-  width: 89%;
-  aspect-ratio: 1;
-  overflow: hidden;
-  border-radius: 50%;
 }
 .crop-page {
   display: grid;

@@ -24,11 +24,12 @@ for (const path of [
   "module.json",
   "styles/journal.css",
   "assets/dusk.webp",
-  ...Array.from({ length: 9 }, (_, i) => "assets/relic-" + i + ".webp"),
 ]) {
   assert.ok(contents[path]?.length, path);
   assert.ok(payload[path].equals(contents[path]));
 }
+// The bundled achievement icons were removed and must not come back.
+assert.ok(!Object.keys(contents).some((path) => /relic/i.test(path)));
 mkdirSync("dist", { recursive: true });
 writeFileSync("dist/module.zip", zip);
 writeFileSync("dist/module.json", payload["module.json"]);

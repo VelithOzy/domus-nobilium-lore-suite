@@ -254,12 +254,15 @@ const labels = {
     "Caminho da imagem no Foundry ou endereço da web (https)",
   ],
   use: ["Use", "Usar"],
-  relics: ["Built-in relics", "Relíquias incluídas"],
   choose: ["Choose image", "Escolher imagem"],
   noImage: ["No image", "Sem imagem"],
   imageHint: [
     "Without an image, the card shows the initials.",
     "Sem imagem, o cartão mostra as iniciais.",
+  ],
+  sealHint: [
+    "Without an image, the achievement shows a trophy.",
+    "Sem imagem, a conquista mostra um troféu.",
   ],
   enlarge: ["Enlarge image", "Ampliar imagem"],
   back: ["Back", "Voltar"],
