@@ -1,0 +1,36 @@
+import fs from "node:fs";
+const assets = "assets/";
+for (const [family, weights] of [
+  ["cinzel", [600]],
+  ["source-sans-3", [400, 600]],
+]) {
+  const root = "node_modules/@fontsource/" + family + "/";
+  fs.copyFileSync(root + "LICENSE", assets + family + "-LICENSE.txt");
+  for (const w of weights) {
+    const path = family + "-latin-" + w + "-normal.woff2";
+    fs.copyFileSync(root + "files/" + path, assets + path);
+  }
+}
+const icons = {};
+for (const name of "trophy users book-open settings x plus search check lock award chevron-up chevron-down message-circle pencil trash-2 upload image arrow-left star skull compass shield sun user-round crown scroll-text bookmark bell triangle-alert feather heading bold italic eye download library save list-filter".split(
+  " ",
+)) {
+  const raw = fs.readFileSync(
+    "node_modules/lucide-static/icons/" + name + ".svg",
+    "utf8",
+  );
+  icons[name] = raw
+    .split(/<svg[^>]*>/)[1]
+    .split("</svg>")[0]
+    .trim();
+}
+fs.copyFileSync(
+  "node_modules/lucide-static/LICENSE",
+  assets + "lucide-LICENSE.txt",
+);
+fs.writeFileSync(
+  "scripts/icons.js",
+  "// Lucide icons. See assets/lucide-LICENSE.txt\nexport const icons = " +
+    JSON.stringify(icons, null, 2) +
+    ";\n",
+);
