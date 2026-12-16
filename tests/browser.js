@@ -151,6 +151,14 @@ try {
   await click(player, "new");
   await fill(player, "title", "Omen");
   await fill(player, "body", "The bell rings twice.");
+  await player.evaluate(() => setOnline(false));
+  await submit(player);
+  await player.locator("#panel [role=alert]").waitFor();
+  assert.equal(
+    await player.locator("[name=body]").inputValue(),
+    "The bell rings twice.",
+  );
+  await player.evaluate(() => setOnline(true));
   await submit(player);
   await trusted.bringToFront();
   await click(trusted, "tab", "lore");
@@ -210,6 +218,12 @@ try {
   await trusted.keyboard.press("Escape");
   await click(trusted, "tab", "achievements");
   await click(trusted, "new");
+  await trusted.evaluate(() => (game.user.can = () => false));
+  await click(trusted, "image");
+  assert.ok(await trusted.locator('[data-act="upload"]').isDisabled());
+  assert.ok(await trusted.locator('[data-act="browse"]').isDisabled());
+  await trusted.locator("#picker .swatch").first().click();
+  await trusted.evaluate(() => (game.user.can = () => true));
   await click(trusted, "image");
   await trusted.locator("#file").setInputFiles("assets/relic-2.webp");
   await trusted.locator("#picker").waitFor({ state: "hidden" });

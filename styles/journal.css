@@ -905,3 +905,31 @@ dialog[aria-busy="true"] button {
     right: 5%;
   }
 }
+#pending:not(:empty) {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  background: var(--surface);
+  color: var(--light);
+  border: 1px solid var(--line);
+  padding: 8px 16px;
+  border-radius: 6px;
+}
+.notice,
+[role="alert"] {
+  color: var(--light);
+  border-left: 3px solid var(--gold);
+  padding: 8px 12px;
+  background: #332926;
+  grid-column: 1/-1;
+}
+.notice {
+  margin-top: 16px;
+}
+[role="alert"] {
+  color: #ffcbc6;
+  border-color: #dc8e85;
+  background: #392529;
+}

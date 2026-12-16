@@ -57,6 +57,20 @@ const labels = {
   bookmark: ["Bookmark", "Favoritar"],
   unbookmark: ["Remove bookmark", "Remover favorito"],
   award: ["Award", "Conceder"],
+  working: ["Working…", "Processando…"],
+  saving: ["Saving…", "Salvando…"],
+  uploadAccess: [
+    "Ask your GM to enable file uploads.",
+    "Peça ao mestre para liberar o envio de arquivos.",
+  ],
+  browseAccess: [
+    "Ask your GM to enable file browsing.",
+    "Peça ao mestre para liberar a navegação pelos arquivos.",
+  ],
+  retry: [
+    "Your draft is still here. Try again when a GM reconnects.",
+    "Seu rascunho continua aqui. Tente salvar de novo quando um mestre se conectar.",
+  ],
   give: ["Award achievement", "Conceder conquista"],
   select: ["Select all", "Selecionar todos"],
   nobody: ["No recipients yet", "Ninguém recebeu ainda"],
