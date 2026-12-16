@@ -1,0 +1,36 @@
+{
+ "name": "Teorias",
+ "folder": "abc",
+ "ownership": {
+  "default": 3
+ },
+ "flags": {},
+ "categories": [],
+ "pages": [
+  {
+   "_id": "Theory0000000001",
+   "name": "O farol mente",
+   "type": "text",
+   "sort": 0,
+   "ownership": {
+    "default": -1
+   },
+   "title": {
+    "show": true,
+    "level": 1
+   },
+   "text": {
+    "content": "<p><strong>O farol pisca em código.</strong></p><p></p><ol><li><p>Três luzes curtas</p></li><li><p>Uma longa</p></li></ol><p>-Cyric</p><hr />",
+    "format": 1
+   },
+   "flags": {}
+  }
+ ],
+ "_stats": {
+  "exportSource": {
+   "uuid": "JournalEntry.TheoryJournal001",
+   "worldId": "test",
+   "coreVersion": "14.371"
+  }
+ }
+}
