@@ -1,7 +1,7 @@
 import { icons } from "./icons.js";
 import {
-  anyImage,
-  validImage,
+  safeImage,
+  webImage,
   relic,
   fields,
   relations,
@@ -66,8 +66,16 @@ export const segmented = (act, label, items, value) =>
 export const heatGlyphs = { hot: "flame", warm: "thermometer", cold: "snowflake" };
 const isRelic = (path) => path.startsWith(relic("").split(".webp")[0]);
 export function picture(path, route, cls = "") {
-  if (!anyImage(path)) return "";
-  const src = validImage(path) ? route(path) : path;
+  if (!safeImage(path)) return "";
+  // A web address on Foundry's own server must name a picture file, so a picture can't make
+  // every reader's browser call one of Foundry's routes.
+  if (
+    webImage(path) &&
+    new URL(path).origin === globalThis.location?.origin &&
+    !/\.(webp|png|jpe?g|gif|avif|svg|bmp|apng)$/i.test(new URL(path).pathname)
+  )
+    return "";
+  const src = webImage(path) ? path : route(path);
   return `<img class="${cls} ${isRelic(path) ? "relic" : ""}" src="${escape(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">`;
 }
 export const initials = (name) =>
@@ -135,7 +143,7 @@ export function prose(text, route, resolve = () => null) {
     }
     close();
     const match = line.match(/^!\[([^\]]*)\]\((.+)\)$/);
-    if (match && anyImage(match[2])) {
+    if (match && safeImage(match[2])) {
       out.push(
         `<figure><button type="button" class="zoom" data-act="zoom" data-id="${escape(match[2])}" aria-label="${escape(match[1] || "Image")}">${picture(match[2], route)}</button>${match[1] ? `<figcaption>${escape(match[1])}</figcaption>` : ""}</figure>`,
       );
@@ -171,7 +179,7 @@ export const firstImage = (text) =>
   String(text ?? "")
     .split("\n")
     .map((line) => line.match(/^!\[[^\]]*\]\((.+)\)$/)?.[1])
-    .find(anyImage) ?? "";
+    .find(safeImage) ?? "";
 export const minutes = (text) =>
   Math.max(1, Math.round(plain(text).split(" ").length / 200));
 

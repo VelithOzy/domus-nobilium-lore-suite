@@ -22,9 +22,13 @@ import {
   validImage,
   remoteImage,
   anyImage,
+  safeImage,
+  webImage,
+  originOf,
 } from "../scripts/model.js";
 import {
   prose,
+  picture,
   escape,
   initials,
   plain,
@@ -76,6 +80,8 @@ const form = (e) => ({
 // A small world that applies actions the way the elected GM does and keeps each result.
 class World {
   state = { entries: [], folders: [] };
+  // The world's own storage origins, as the GM passes them.
+  hosts = [];
   #n = 0;
   run(user, action, now = NOW) {
     this.state = change(
@@ -85,6 +91,7 @@ class World {
       users,
       () => "id" + ++this.#n,
       now,
+      this.hosts,
     );
     return this.state;
   }
@@ -1325,6 +1332,109 @@ describe("images", () => {
     }
   });
 
+  test("safeImage accepts what Foundry and its hosts hand back, and nothing unsafe", () => {
+    for (const path of [
+      relic(0),
+      "worlds/test/Mira [1], token.png",
+      "worlds/test/a.webp?1700000000",
+      "worlds/test/100%25.png",
+      "tokens/a b/c.JPG",
+      "https://media.host.example/u/12/portrait?sig=a%2Fb&v=2",
+      "https://bucket.s3.us-east-1.amazonaws.com/worlds/x/My%20Map.webp",
+      "http://192.168.1.5:9000/bucket/a.png",
+      "HTTPS://CDN.EXAMPLE/A",
+      "https://cdn.example/" + "a".repeat(2000),
+    ])
+      assert.equal(safeImage(path), true, path);
+    for (const path of [
+      "",
+      null,
+      42,
+      {},
+      "notes.txt",
+      "worlds/test/portrait",
+      "javascript:alert(1)",
+      "JaVaScRiPt:alert(1)//a.png",
+      "data:image/png;base64,AAAA",
+      "blob:https://journal.test/1",
+      "file:///etc/passwd.png",
+      "ftp://host/a.png",
+      "//evil.example/a.png",
+      "/root.png",
+      " icons/a.png",
+      "../a.png",
+      "icons/../../a.png",
+      "icons/%2e%2e/a.png",
+      "icons/./a.png",
+      "a\\b.png",
+      "C:\\x.png",
+      "a:b.png",
+      "a%3Ab.png",
+      "a%00.png",
+      "a\nb.png",
+      "a%0Ab.png",
+      "a%E0%A4%A.png",
+      'a.png"onerror="x',
+      "a<b>.png",
+      "a`b.png",
+      "https://user:pw@cdn.example/a.png",
+      "https://user@cdn.example/a.png",
+      "https://cdn.example/a b.png",
+      "https://cdn.example/a\tb.png",
+      'https://cdn.example/a.png"onerror="alert(1)',
+      "https://cdn.example/<svg>",
+      "https:",
+      "https://cdn.example/" + "a".repeat(2030),
+    ])
+      assert.equal(safeImage(path), false, String(path));
+    assert.equal(webImage("worlds/a.png"), false);
+    assert.equal(webImage("https://cdn.example/a?x=1"), true);
+    assert.equal(webImage("javascript:alert(1)"), false);
+    assert.equal(originOf("https://cdn.example:8443/a?x=1"), "https://cdn.example:8443");
+    assert.equal(originOf("worlds/a.png"), "");
+    assert.equal(originOf("javascript:alert(1)"), "");
+  });
+
+  test("pictures from a host's storage are saved, with or without an extension", () => {
+    const cdn = "https://media.host.example/modules%2Fx%2Fstorage/abc?v=1";
+    for (const user of [trusted, gm]) {
+      const w = new World();
+      assert.equal(w.create(user, "achievement", { image: cdn }).image, cdn);
+      assert.equal(w.create(user, "npc", { image: "http://lan.example:9000/b/a.png" }).image, "http://lan.example:9000/b/a.png");
+      assert.equal(w.create(user, "place", { image: "worlds/x/Map [2].webp" }).image, "worlds/x/Map [2].webp");
+    }
+    const w = new World();
+    for (const image of ["javascript:alert(1)", "data:image/png;base64,AAAA", "//evil.example/a.png", "worlds/x"])
+      w.rejects(gm, { op: "create", kind: "npc", data: { ...samples.npc, image } }, "invalid");
+  });
+
+  test("players add web images only from the world's own storage origins", () => {
+    const own = "https://media.host.example/modules%2Fx%2Fstorage/abc?v=1";
+    const w = new World();
+    w.hosts = ["https://media.host.example"];
+    const npc = w.create(player, "npc", { image: own, notes: `![Map](${own}&map)` });
+    assert.equal(npc.image, own);
+    const theory = w.create(player, "theory", { body: `![Clue](${own})` });
+    assert.match(theory.body, /media\.host\.example/);
+    // The same origin with another port or scheme is another origin.
+    for (const image of [
+      web("other"),
+      "https://media.host.example:8443/a.png",
+      "http://media.host.example/a.png",
+      "https://evil.media.host.example/a.png",
+    ]) {
+      w.rejects(player, w.editOf(npc.id, { image }), "remote");
+      w.rejects(player, w.editOf(npc.id, { notes: `![x](${image})` }), "remote");
+    }
+    // Without the GM vouching for the origin, the same address is refused.
+    const strict = new World();
+    strict.rejects(
+      player,
+      { op: "create", kind: "npc", data: { ...samples.npc, image: own } },
+      "remote",
+    );
+  });
+
   test("players keep web images already on their entries but cannot add new ones", () => {
     const w = new World();
     const npc = w.create(gm, "npc", {
@@ -1503,12 +1613,16 @@ describe("prose markup", () => {
     assert.ok(remote.includes(`src="${web("bay")}"`));
     assert.ok(remote.includes('referrerpolicy="no-referrer"'));
     assert.ok(!remote.includes("<figcaption>"));
+    // A host's CDN address without an extension is used as it is, escaped.
+    const cdn = html("![](https://media.host.example/a?x=1&v='2')");
+    assert.ok(cdn.includes(`src="https://media.host.example/a?x=1&amp;v=&#39;2&#39;"`), cdn);
+    assert.ok(cdn.includes('referrerpolicy="no-referrer"'));
     // Only a line that is exactly one valid image becomes a figure.
     for (const line of [
       "![x](javascript:alert(1))",
       "![x](../secret.png)",
       "![x](//evil.example/a.png)",
-      "![x](http://evil.example/a.png)",
+      "![x](data:image/png;base64,AAAA)",
       "text ![x](icons/a.png)",
       "![x](icons/a.png) text",
     ])
@@ -1604,6 +1718,22 @@ describe("prose markup", () => {
 });
 
 describe("render helpers", () => {
+  test("pictures: host addresses as they are, Foundry's own routes never", () => {
+    const route = (p) => "/routed/" + p;
+    const cdn = "https://media.host.example/u/1/portrait?sig=1";
+    assert.match(picture(cdn, route), /^<img [^>]*src="https:\/\/media\.host\.example\/u\/1\/portrait\?sig=1"/);
+    assert.match(picture("worlds/x/Mira [1].webp", route), /src="\/routed\/worlds\/x\/Mira \[1\]\.webp"/);
+    assert.equal(picture("javascript:alert(1)", route), "");
+    globalThis.location = { origin: "https://vtt.example" };
+    try {
+      assert.equal(picture("https://vtt.example/logout", route), "");
+      assert.equal(picture("https://vtt.example/join?x=1.png", route), "");
+      assert.match(picture("https://vtt.example/worlds/a.webp?v=2", route), /^<img /);
+      assert.match(picture(cdn, route), /^<img /);
+    } finally {
+      delete globalThis.location;
+    }
+  });
   test("escape covers the five HTML-significant characters", () => {
     assert.equal(
       escape(`<a href="x" title='y'>&</a>`),

@@ -82,11 +82,50 @@ export function remoteImage(path) {
   }
 }
 export const anyImage = (path) => validImage(path) || remoteImage(path);
-const imageLines = (text) =>
+// Any address Foundry or its host may hand back for a picture: a path inside Foundry's files
+// (any characters, a query string), or an http(s) address such as a host's storage or CDN, which
+// may have no extension. Other schemes, paths that climb out of the files, and characters that
+// never belong in an address are refused.
+export function safeImage(path) {
+  if (
+    typeof path !== "string" ||
+    !path ||
+    path.length > 2048 ||
+    /[\x00-\x1f\x7f\\<>"`]/.test(path)
+  )
+    return false;
+  if (/^[a-z][a-z\d+.-]*:/i.test(path)) {
+    if (/\s/.test(path)) return false;
+    try {
+      const url = new URL(path);
+      return (
+        ["http:", "https:"].includes(url.protocol) &&
+        !url.username &&
+        !url.password
+      );
+    } catch {
+      return false;
+    }
+  }
+  const file = path.split(/[?#]/)[0];
+  try {
+    const decoded = decodeURIComponent(file);
+    return (
+      /\.(webp|png|jpe?g|gif|avif|svg|bmp|apng)$/i.test(decoded) &&
+      !/^[\s/]|[\x00-\x1f\x7f\\:]|(?:^|\/)\.\.?(?:\/|$)/.test(decoded)
+    );
+  } catch {
+    return false;
+  }
+}
+export const webImage = (path) => safeImage(path) && /^https?:/i.test(path);
+// The origin of a web image, compared with the storage origins the GM trusts.
+export const originOf = (path) => (webImage(path) ? new URL(path).origin : "");
+export const imageLines = (text) =>
   new Set(
     [...String(text ?? "").matchAll(/^!\[[^\]]*\]\((.+)\)$/gm)]
       .map((m) => m[1])
-      .filter(remoteImage),
+      .filter(webImage),
   );
 function requireThat(condition, code = "invalid") {
   if (!condition) throw Error(code);
@@ -98,7 +137,7 @@ function clean(v, limit, required = false) {
   return v.trim();
 }
 const limitOf = (field) => limits[field] ?? limits.field;
-function details(input, kind, user, old) {
+function details(input, kind, user, old, hosts = []) {
   requireThat(input && typeof input === "object");
   const data = { title: clean(input.title, limits.title, true) };
   for (const field of fields[kind])
@@ -115,18 +154,21 @@ function details(input, kind, user, old) {
   if (pictured(kind)) {
     const image = input.image ?? "";
     // Entities may go without a picture and show a monogram. Achievements always need one.
-    requireThat(anyImage(image) || (image === "" && kind !== "achievement"));
+    requireThat(safeImage(image) || (image === "" && kind !== "achievement"));
     data.image = image;
   }
-  // Players keep web images that are already there but cannot add new ones.
+  // Players keep web images that are already there and may add ones from the world's own
+  // file storage (the GM passes its origins as `hosts`), but no other web address.
   if (user.role < 2) {
+    const stored = (url) => hosts.includes(originOf(url));
     for (const field of ["body", "notes"]) {
       if (!(field in data)) continue;
       const before = imageLines(old?.[field]);
       for (const url of imageLines(data[field]))
-        requireThat(before.has(url), "remote");
+        requireThat(before.has(url) || stored(url), "remote");
     }
-    if (remoteImage(data.image)) requireThat(old?.image === data.image, "remote");
+    if (webImage(data.image))
+      requireThat(old?.image === data.image || stored(data.image), "remote");
   }
   return data;
 }
@@ -139,7 +181,16 @@ const extras = (kind) =>
 const same = (a, b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
 
 // Only called on the elected GM. Identity and time come from Foundry, never the request.
-export function change(state, action, user, users, uuid, now = Date.now()) {
+// `hosts` lists the origins of the world's own file storage, as the GM's client knows them.
+export function change(
+  state,
+  action,
+  user,
+  users,
+  uuid,
+  now = Date.now(),
+  hosts = [],
+) {
   requireThat(user?.role >= 1, "forbidden");
   requireThat(action && typeof action === "object");
   const entries = structuredClone(state.entries ?? []);
@@ -161,7 +212,7 @@ export function change(state, action, user, users, uuid, now = Date.now()) {
       author: user.id,
       created: now,
       revision: 1,
-      ...details(input, kind, user),
+      ...details(input, kind, user, undefined, hosts),
       folder: folderFor(kind, input.folder),
       ...extras(kind),
       ...extra,
@@ -275,7 +326,7 @@ export function change(state, action, user, users, uuid, now = Date.now()) {
         requireThat(user.isGM || !e.awards?.length, "forbidden");
         if (action.op === "delete") entries.splice(entries.indexOf(e), 1);
         else {
-          Object.assign(e, details(action.data, e.kind, user, e));
+          Object.assign(e, details(action.data, e.kind, user, e, hosts));
           if (action.data && "folder" in action.data)
             e.folder = folderFor(e.kind, action.data.folder);
           const author = action.data?.author;

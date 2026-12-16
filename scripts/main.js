@@ -1,4 +1,12 @@
-import { ID, change, kinds, validImage } from "./model.js";
+import {
+  ID,
+  change,
+  kinds,
+  imageLines,
+  originOf,
+  safeImage,
+  webImage,
+} from "./model.js";
 import { Journal } from "./journal.js";
 import { translate } from "./text.js";
 
@@ -24,19 +32,110 @@ const folders = () => setting("folders").folders ?? [];
 const users = () => game.users.contents;
 const language = () => game.settings.get(ID, "language");
 const route = (path) => foundry.utils.getRoute(path);
-const picker = () => foundry.applications.apps.FilePicker;
+// Hosts that keep files elsewhere (S3, The Forge, Sqyre…) replace Foundry's FilePicker with
+// their own class. Calling the base class would skip their storage.
+const picker = () => {
+  const base = foundry.applications.apps.FilePicker;
+  return base.implementation ?? base;
+};
+const report = (what, ...details) => console.error(`${ID} | ${what}`, ...details);
+// Where pictures are uploaded: the module's persistent storage, else a folder of the user data.
+const STORAGE = "modules/" + ID + "/storage";
+const FALLBACK = ID;
+// Addresses this client got from the host's own upload or file browser in this session.
+const handed = new Set();
+// The storage sources to use, the host's default first: a host's FilePicker may browse and upload
+// through its own source (The Forge's "forgevtt", S3) while "data" fails there.
+function sources() {
+  const out = new Map();
+  const files = game.data?.files ?? {};
+  const add = (source, bucket) => {
+    if (typeof source !== "string" || !source || source === "public" || out.has(source))
+      return;
+    bucket ||= source === "s3" ? files.s3?.buckets?.[0] : undefined;
+    out.set(source, bucket ? { bucket } : {});
+  };
+  try {
+    const app = new (picker())({ type: "image" });
+    add(app.activeSource, app.sources?.[app.activeSource]?.bucket);
+    for (const [source, info] of Object.entries(app.sources ?? {}))
+      add(source, info?.bucket);
+  } catch (err) {
+    console.warn(`${ID} | could not read the FilePicker's sources`, err);
+  }
+  for (const source of files.storages ?? []) add(source);
+  add("data");
+  return [...out];
+}
 const currentGM = () => game.users.activeGM?.id === game.user.id;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Origins that serve this world's own files: its S3 endpoint and buckets, and storage origins the
+// GM's client has seen the host hand back for uploads and picked files. Files on Foundry's own
+// server are written as relative paths.
+function hosts() {
+  const out = new Set(setting("hosts").hosts ?? []);
+  const s3 = game.data?.files?.s3;
+  const endpoint = s3?.endpoint;
+  try {
+    const base = new URL(
+      typeof endpoint === "string"
+        ? endpoint
+        : endpoint?.href || `${endpoint.protocol}//${endpoint.host}`,
+    );
+    out.add(base.origin);
+    for (const bucket of s3.buckets ?? [])
+      out.add(`${base.protocol}//${bucket}.${base.host}`);
+  } catch {
+    /* No S3 storage. */
+  }
+  return [...out];
+}
+async function remember(path) {
+  const origin = originOf(path);
+  if (!origin || !currentGM() || hosts().includes(origin)) return;
+  const list = setting("hosts").hosts ?? [];
+  await game.settings.set(ID, "hosts", { hosts: [...list, origin].slice(-20) });
+}
+// A player's upload may come back from a storage origin the GM hasn't seen yet. It counts as the
+// world's own once the host lists that very file in a folder this module uploads to.
+async function vouch(action, user) {
+  const known = hosts();
+  if (user?.role >= 2 || !["create", "edit"].includes(action?.op)) return known;
+  const data = action.data ?? {};
+  const fresh = [data.image, ...imageLines(data.body), ...imageLines(data.notes)].filter(
+    (url) => webImage(url) && !known.includes(originOf(url)),
+  );
+  if (!fresh.length) return known;
+  const listed = new Set();
+  const found = () => fresh.every((url) => listed.has(url));
+  for (const [source, options] of sources())
+    for (const folder of [STORAGE, FALLBACK])
+      if (!found())
+        try {
+          const { files = [] } = await picker().browse(source, folder, options);
+          for (const file of files) listed.add(file);
+        } catch (err) {
+          console.warn(`${ID} | could not list ${source}:${folder} for a player's picture`, err);
+        }
+  const vouched = fresh.filter((url) => listed.has(url));
+  for (const url of vouched)
+    await remember(url).catch((err) => report("could not record the storage origin", err));
+  return [...known, ...vouched.map(originOf)];
+}
 
 function write(action, actorId) {
   const job = queue.then(async () => {
     if (!currentGM()) throw Error("offline");
+    const user = game.users.get(actorId);
     const next = change(
       state(),
       action,
-      game.users.get(actorId),
+      user,
       users(),
       () => foundry.utils.randomID(),
+      Date.now(),
+      await vouch(action, user),
     );
     if (!same(next.folders, folders()))
       await game.settings.set(ID, "folders", { folders: next.folders });
@@ -125,20 +224,113 @@ async function upload(file) {
   if (!bitmap) throw Error("badFile");
   bitmap.close();
   const filename = foundry.utils.randomID() + "." + file.type.split("/")[1];
-  const result = await picker().uploadPersistent(
-    ID,
-    "",
-    new File([file], filename, { type: file.type }),
-    {},
-    { notify: false },
-  );
-  if (!validImage(result?.path)) throw Error("noUpload");
-  return result.path;
+  const named = new File([file], filename, { type: file.type });
+  const FP = picker();
+  // Foundry creates the storage folder only when it installs the module itself, and
+  // createDirectory fails when the folder exists. Hosts may install modules their own way.
+  const folder = (source, target, options) =>
+    FP.createDirectory(source, target, options).catch(() => {});
+  const attempts = [
+    [
+      "data:" + STORAGE,
+      async () => {
+        await folder("data", STORAGE);
+        return FP.uploadPersistent(ID, "", named, {}, { notify: false });
+      },
+    ],
+    ...sources().map(([source, options]) => [
+      source + ":" + FALLBACK,
+      async () => {
+        await folder(source, FALLBACK, options);
+        return FP.upload(source, FALLBACK, named, options, { notify: false });
+      },
+    ]),
+  ];
+  const failures = [];
+  for (const [where, attempt] of attempts) {
+    // Foundry reports a refused upload by returning false and a notification, which the
+    // journal's dialog would hide. Its text is kept to tell the user why.
+    const [result, said] = await heard(attempt);
+    const path = result?.path;
+    if (safeImage(path)) {
+      handed.add(path);
+      remember(path).catch((err) => report("could not record the storage origin", err));
+      return path;
+    }
+    failures.push({ where, result, said });
+    // The file may be stored already; don't upload it twice.
+    if (typeof path === "string" && path) break;
+  }
+  report("upload failed. What the host's FilePicker answered for each folder:", failures);
+  const reason = failures
+    .map((f) => f.said[0] || (f.result instanceof Error ? f.result.message : ""))
+    .find(Boolean);
+  throw Object.assign(Error("uploadFailed"), { detail: reason ?? "" });
 }
-async function browse(folder) {
-  if (!game.user.can("FILES_BROWSE")) throw Error("noBrowse");
-  const { dirs, files } = await picker().browse("data", folder);
-  return { dirs, files: files.filter(validImage) };
+// Runs an upload, catching what it throws and the error notifications it raises meanwhile.
+async function heard(attempt) {
+  const notes = globalThis.ui?.notifications;
+  const original = notes?.error;
+  const own = notes && Object.hasOwn(notes, "error");
+  const said = [];
+  if (typeof original === "function")
+    notes.error = function (message, ...rest) {
+      said.push(String(message?.message ?? message).slice(0, 300));
+      return original.call(this, message, ...rest);
+    };
+  try {
+    return [await attempt(), said];
+  } catch (err) {
+    return [err, said];
+  } finally {
+    if (typeof original === "function") {
+      if (own) notes.error = original;
+      else delete notes.error;
+    }
+  }
+}
+// Opens the host's own Foundry file browser and resolves with the chosen path, or "" if closed.
+// The journal hides itself meanwhile, since its modal dialog would cover the window.
+function pick(current = "") {
+  if (!game.user.can("FILES_BROWSE")) return Promise.reject(Error("noBrowse"));
+  return new Promise((resolve, reject) => {
+    let app, timer;
+    const hooks = [];
+    const finish = (path, error) => {
+      clearTimeout(timer);
+      for (const [name, id] of hooks.splice(0)) Hooks.off(name, id);
+      if (error) reject(error);
+      else resolve(path);
+    };
+    const fail = (err) => {
+      report("could not open Foundry's file browser", err);
+      finish("", Error("browseFailed"));
+    };
+    // The choice comes before the window closes. A host's picker gets a moment anyway.
+    const closed = (closing) => {
+      if (closing !== app) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => finish(""), 150);
+    };
+    try {
+      app = new (picker())({
+        type: "image",
+        current: current || "",
+        callback: (path) => {
+          path = String(path ?? "");
+          handed.add(path);
+          remember(path).catch((err) => report("could not record the storage origin", err));
+          finish(path);
+        },
+      });
+      for (const name of ["closeFilePicker", "closeApplicationV2"])
+        hooks.push([name, Hooks.on(name, closed)]);
+      app.addEventListener?.("close", () => closed(app));
+      Promise.resolve(app.render(true)).catch(fail);
+    } catch (err) {
+      fail(err);
+    }
+  });
 }
 // Journals in this world, with the names of the folders that hold them.
 function journals() {
@@ -156,10 +348,13 @@ function journals() {
     data: j.toObject(),
   }));
 }
-// The assigned character's portrait, else the account avatar. Foundry's placeholder shows initials instead.
+// The assigned character's portrait, else its token image, else the account avatar.
+// Foundry's placeholders and wildcard token paths show initials instead.
 function face(user) {
-  const src = user.character?.img || user.avatar || "";
-  return /mystery-man|default-icons/.test(src) ? "" : src;
+  const actor = user.character;
+  for (const src of [actor?.img, actor?.prototypeToken?.texture?.src, user.avatar])
+    if (safeImage(src) && !/mystery-man|default-icons|[*{]/.test(src)) return src;
+  return "";
 }
 function tint(user) {
   const css = user.color?.css ?? String(user.color ?? "");
@@ -180,6 +375,12 @@ Hooks.once("init", () => {
       default: key === "folders" ? { folders: [] } : { entries: [] },
       onChange: refresh,
     });
+  game.settings.register(ID, "hosts", {
+    scope: "world",
+    config: false,
+    type: Object,
+    default: { hosts: [] },
+  });
   game.settings.register(ID, "language", {
     name: pt ? "Idioma do Domus Nobilium" : "Domus Nobilium language",
     scope: "user",
@@ -218,7 +419,9 @@ Hooks.once("ready", () => {
     route,
     send,
     upload,
-    browse,
+    pick,
+    hosts,
+    hosted: (path) => handed.has(path),
     language,
     locale: () => (language() === "auto" ? game.i18n.lang || "en" : language()),
     setLanguage: (value) => game.settings.set(ID, "language", value),
@@ -229,6 +432,13 @@ Hooks.once("ready", () => {
   Hooks.on("userConnected", () => journal.refresh());
   Hooks.on("updateUser", (doc, changed) => {
     if ("character" in changed || "avatar" in changed || "color" in changed)
+      journal.refresh();
+  });
+  Hooks.on("updateActor", (actor, changed) => {
+    if (
+      ("img" in changed || "prototypeToken" in changed) &&
+      users().some((u) => u.character?.id === actor.id)
+    )
       journal.refresh();
   });
   game.modules.get(ID).api = {
