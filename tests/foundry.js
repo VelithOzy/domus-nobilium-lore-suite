@@ -8,10 +8,9 @@ const call = (key, ...args) => (handlers[key] ?? []).forEach((fn) => fn(...args)
 window.Hooks = { on: add, once: add };
 window.CONST = { KEYBINDING_PRECEDENCE: { PRIORITY: 0 } };
 const actor = location.hash.slice(1);
-const art = (i) => "modules/" + ID + "/assets/relic-" + i + ".webp";
 const users = [
   ["gm", "Game Master", 4, null, "#c0392b"],
-  ["trusted", "Mira", 2, art(4), "#2e86c1"],
+  ["trusted", "Mira", 2, "tests/fixtures/portrait.svg", "#2e86c1"],
   ["player", "Aldric", 1, null, "#27ae60"],
   // Missing file: the portrait falls back to initials.
   ["away", "Elowen", 1, "worlds/test/elowen.webp", "#8e44ad"],

@@ -6,7 +6,6 @@ import {
   mayEdit,
   mayAuthor,
   mayFolder,
-  relic,
   relations,
   sections,
   states,
@@ -33,7 +32,7 @@ import {
   plural,
   sectionOf,
   form,
-  swatches,
+  seal,
   tags,
 } from "./render.js";
 import { cropButton, openCropper } from "./cropper.js";
@@ -68,12 +67,10 @@ export class Journal {
       "error",
       (event) => {
         const img = event.target;
-        if (img.tagName !== "IMG" || img.dataset.fallback) return;
-        // Portraits fall back to the monogram underneath.
-        if (img.closest(".frame, .face")) return img.remove();
-        img.dataset.fallback = "true";
-        img.classList.add("relic");
-        img.src = api.route(relic(1));
+        if (img.tagName !== "IMG") return;
+        // Achievements fall back to the trophy; portraits to the monogram underneath.
+        if (img.closest(".seal")) img.insertAdjacentHTML("afterend", icon("trophy"));
+        img.remove();
       },
       true,
     );
@@ -423,14 +420,15 @@ export class Journal {
       .find((n) => n.offsetWidth)
       ?.focus({ preventScroll: true });
   }
-  toast(text, path = "") {
+  // An achievement toast passes its picture, possibly "", and shows its seal.
+  toast(text, path = null) {
     const node = document.createElement("div");
     const [lead, ...rest] = String(text).split("\n");
     node.innerHTML =
-      picture(path, this.api.route) +
+      (path === null ? "" : seal(path, this.api.route)) +
       `<span>${rest.length ? `<small>${esc(lead)}</small><b>${esc(rest.join(" "))}</b>` : esc(lead)}</span>`;
     this.root.querySelectorAll(".alerts")[this.win.open ? 0 : 1].append(node);
-    setTimeout(() => node.remove(), path ? 6500 : 3500);
+    setTimeout(() => node.remove(), path === null ? 3500 : 6500);
   }
   // Reading preferences live on the host, so the stylesheet applies them without a redraw.
   applyReading() {
@@ -448,7 +446,7 @@ export class Journal {
       if (!mine) seen.delete(e.id);
       if (!mine || seen.has(e.id)) continue;
       seen.add(e.id);
-      this.toast(this.t("unlocked") + "\n" + e.title, e.image);
+      this.toast(this.t("unlocked") + "\n" + e.title, e.image ?? "");
     }
     this.store("seen", [...seen]);
     if (!this.win.open) return;
@@ -684,7 +682,7 @@ export class Journal {
     const filtered = all.length > 0;
     const inFolder = filed.includes(kind) && this.folder !== "all" && !this.query && !this.favorites;
     return `<div class="empty">
-  ${starter ? `<div class="sample">${[2, 1, 3].map((i) => picture(relic(i), api.route)).join("")}</div>` : `<span class="glyph">${icon(inFolder ? "folder-open" : glyphs[kind])}</span>`}
+  <span class="glyph">${icon(inFolder ? "folder-open" : glyphs[kind])}</span>
   <h2>${esc(t(inFolder ? "emptyFolder" : filtered ? "empty" : "none"))}</h2>
   <p>${esc(
     starter
@@ -767,7 +765,7 @@ export class Journal {
     const players = this.players;
     return `<article class="medal ${won ? "won" : ""}" data-entry="${esc(e.id)}">
    <button type="button" class="hit" data-act="detail" data-id="${esc(e.id)}">
-    <span class="seal">${picture(e.image, api.route)}</span>
+    ${seal(e.image, api.route)}
     <span class="copy"><h2>${esc(e.title)}</h2><p>${esc(e.subtitle)}</p></span>
    </button>${this.ribbon(e)}
    <div class="holders">
@@ -944,7 +942,7 @@ export class Journal {
     let html, cls;
     if (e.kind === "achievement") {
       cls = "trophy";
-      html = `<div class="trophy-head"><span class="seal big">${picture(e.image, api.route)}</span><p class="lede">${esc(e.subtitle)}</p></div>
+      html = `<div class="trophy-head">${seal(e.image, api.route, "big")}<p class="lede">${esc(e.subtitle)}</p></div>
    <h3>${esc(t("holders"))}</h3>
    <div class="faces large" role="group" aria-label="${esc(t("holders"))}" data-entry="${esc(e.id)}">${this.players.map((u) => this.face(u, e, user.isGM)).join("") || `<small>${esc(t("noPlayers"))}</small>`}</div>
    ${user.isGM && this.players.length ? `<small class="hint">${esc(t("toggleHint"))}</small>` : ""}
@@ -1052,8 +1050,6 @@ export class Journal {
     ${upload && browse ? "" : `<small>${upload ? "" : esc(t("uploadAccess"))} ${browse ? "" : esc(t("browseAccess"))}</small>`}
     ${insert ? `<label class="field">${esc(t("caption"))}<input id="caption" maxlength="160"></label>` : ""}
     <form class="row path"><label class="field">${esc(t(api.user.role >= 2 ? "localOrWeb" : "local"))}<input name="path" placeholder="${api.user.role >= 2 ? "icons/… · https://…" : "icons/…"}" maxlength="512" required autocomplete="off"></label><button type="submit">${esc(t("use"))}</button></form>
-    <p class="group">${esc(t("relics"))}</p>
-    <div class="swatches">${swatches(api.route, t)}</div>
     <div id="browser"></div></div></section>`;
     picker.querySelector(".sheet-body button").focus();
   }
@@ -1109,7 +1105,7 @@ export class Journal {
       this.$("[name=image]").value = path;
       this.$("#current").innerHTML =
         this.editKind === "achievement"
-          ? picture(path, this.api.route)
+          ? seal(path, this.api.route, "big")
           : frame(path, this.$("[name=title]").value, this.api.route);
       cropButton(this);
     }
@@ -1209,10 +1205,9 @@ export class Journal {
       case "starter":
         return this.save({
           op: "starter",
-          data: templates(api.locale()).map(([title, subtitle], i) => ({
+          data: templates(api.locale()).map(([title, subtitle]) => ({
             title,
             subtitle,
-            image: relic(i),
           })),
         });
       case "edit":

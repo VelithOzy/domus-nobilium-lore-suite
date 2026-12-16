@@ -45,7 +45,11 @@ export const mayEdit = (user, entry) =>
   user.isGM || (entry.author === user.id && mayCreate(user, entry.kind));
 export const mayFolder = (user, folder) =>
   user.isGM || (folder.author === user.id && user.role >= 1);
-export const relic = (i) => "modules/" + ID + "/assets/relic-" + i + ".webp";
+// Earlier versions bundled nine achievement icons at these paths. The files are gone:
+// achievements that still point at one show the placeholder and drop it when saved.
+export const oldRelic = (path) =>
+  typeof path === "string" &&
+  /^modules\/domus-nobilium-lore-suite\/assets\/relic-\d+\.webp$/.test(path);
 export function validImage(path) {
   if (
     typeof path !== "string" ||
@@ -113,9 +117,9 @@ function details(input, kind, user, old) {
     data.dead = input.dead === true;
   }
   if (pictured(kind)) {
-    const image = input.image ?? "";
-    // Entities may go without a picture and show a monogram. Achievements always need one.
-    requireThat(anyImage(image) || (image === "" && kind !== "achievement"));
+    const image = oldRelic(input.image) ? "" : (input.image ?? "");
+    // Without a picture, entities show a monogram and achievements a placeholder.
+    requireThat(anyImage(image) || image === "");
     data.image = image;
   }
   // Players keep web images that are already there but cannot add new ones.

@@ -2,7 +2,7 @@ import { icons } from "./icons.js";
 import {
   anyImage,
   validImage,
-  relic,
+  oldRelic,
   fields,
   relations,
   heats,
@@ -64,12 +64,14 @@ export const segmented = (act, label, items, value) =>
     )
     .join("")}</div>`;
 export const heatGlyphs = { hot: "flame", warm: "thermometer", cold: "snowflake" };
-const isRelic = (path) => path.startsWith(relic("").split(".webp")[0]);
 export function picture(path, route, cls = "") {
-  if (!anyImage(path)) return "";
+  if (!anyImage(path) || oldRelic(path)) return "";
   const src = validImage(path) ? route(path) : path;
-  return `<img class="${cls} ${isRelic(path) ? "relic" : ""}" src="${escape(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">`;
+  return `<img class="${cls}" src="${escape(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">`;
 }
+// An achievement's square frame. Without a picture it shows the trophy glyph.
+export const seal = (path, route, cls = "") =>
+  `<span class="seal ${cls}">${picture(path, route) || icon("trophy")}</span>`;
 export const initials = (name) =>
   String(name ?? "")
     .replace(/\(.*?\)/g, "")
@@ -195,8 +197,7 @@ const toolbar = (t) =>
     .map((k) => button(k, t(k), k, "square"))
     .join("")}${button("insert", t("insertion"), "image", "ghost")}${button("preview", t("preview"), "eye", "ghost")}</div>`;
 export function form(kind, e, t, route, folders, authors) {
-  const image =
-    e?.image ?? (kind === "achievement" ? relic(0) : "");
+  const image = oldRelic(e?.image) ? "" : (e?.image ?? "");
   const rich = fields[kind].includes("body") ? "body" : "notes";
   const input = (key, limit, required = false, label = key) =>
     `<label class="field ${key}">${escape(t(label))}<input name="${key}" maxlength="${limit}" ${required ? "required" : ""} value="${escape(e?.[key])}" autocomplete="off"></label>`;
@@ -236,7 +237,7 @@ export function form(kind, e, t, route, folders, authors) {
       )
     : "";
   const art = pictured(kind)
-    ? `<div class="art-field"><span id="current">${kind === "achievement" ? picture(image, route) : frame(image, e?.title ?? "", route)}</span><input name="image" type="hidden" value="${escape(image)}"><div class="stack">${button("image", t("choose"), "image")}${kind === "achievement" ? "" : button("noImage", t("noImage"), "x", "ghost")}<small>${escape(t("imageHint"))}</small></div></div>`
+    ? `<div class="art-field"><span id="current">${kind === "achievement" ? seal(image, route, "big") : frame(image, e?.title ?? "", route)}</span><input name="image" type="hidden" value="${escape(image)}"><div class="stack">${button("image", t("choose"), "image")}${button("noImage", t("noImage"), "x", "ghost")}<small>${escape(t(kind === "achievement" ? "sealHint" : "imageHint"))}</small></div></div>`
     : "";
   return `<div class="form-grid ${kind}">
   ${art}
@@ -250,13 +251,6 @@ export function form(kind, e, t, route, folders, authors) {
       ? ""
       : `<div class="rich">${toolbar(t)}<label class="field">${escape(t(rich))}<textarea data-rich name="${rich}" maxlength="${limits[rich]}" ${rich === "body" ? "required" : ""} rows="${rich === "body" ? 16 : 9}">${escape(e?.[rich])}</textarea></label><div class="prose" id="preview" hidden></div><small>${escape(t("formatHint"))}</small></div>`
   }`;
-}
-export function swatches(route, t) {
-  return Array.from(
-    { length: 9 },
-    (_, i) =>
-      `<button class="swatch" type="button" aria-label="${escape(t("image"))} ${i + 1}" data-act="relic" data-id="${relic(i)}">${picture(relic(i), route)}</button>`,
-  ).join("");
 }
 export function tags(e, t) {
   return e.kind === "npc"
