@@ -60,7 +60,7 @@ export class Journal {
       document.fonts.add(font);
       font.load().catch(console.warn);
     }
-    this.root.innerHTML = `<link rel="stylesheet" href="${esc(assets)}styles/journal.css"><dialog aria-label="Domus Nobilium"><div id="page"></div><div id="panel" hidden></div><div id="picker" hidden></div><div class="alerts" role="status"></div></dialog><div class="alerts" role="status"></div>`;
+    this.root.innerHTML = `<link rel="stylesheet" href="${esc(assets)}styles/journal.css"><dialog aria-label="Domus Nobilium"><div id="page"></div><div id="panel" hidden></div><div id="picker" hidden></div><div id="pending" role="status"></div><div class="alerts" role="status"></div></dialog><div class="alerts" role="status"></div>`;
     this.$ = (sel) => this.root.querySelector(sel);
     this.win = this.$("dialog");
     this.win.addEventListener("cancel", (event) => {
@@ -247,22 +247,43 @@ export class Journal {
   async run(fn) {
     if (this.busy) return;
     this.busy = true;
-    const timer = setTimeout(
-      () => this.win.setAttribute("aria-busy", "true"),
-      200,
-    );
+    this.$("#picker [role=alert],#panel [role=alert]")?.remove();
+    const timer = setTimeout(() => {
+      this.win.setAttribute("aria-busy", "true");
+      this.$("#pending").textContent = this.t(
+        this.saving ? "saving" : "working",
+      );
+    }, 200);
     try {
       await fn();
     } catch (err) {
       console.warn(ID, err);
-      this.toast(this.t(err.message) || this.t("failed"));
+      const message = this.t(err.message) || this.t("failed");
+      const sheet = this.$("#picker .sheet") || this.$("#panel .sheet");
+      if (sheet) {
+        const alert =
+          sheet.querySelector('[role="alert"]') || document.createElement("p");
+        alert.setAttribute("role", "alert");
+        alert.textContent =
+          message +
+          (err.message === "offline" && this.dirty
+            ? " " + this.t("retry")
+            : "");
+        const actions = sheet.querySelector("form .actions");
+        if (actions) actions.before(alert);
+        else sheet.querySelector(".head").after(alert);
+        alert.scrollIntoView({ block: "nearest" });
+      } else this.toast(message);
     } finally {
       clearTimeout(timer);
       this.win.removeAttribute("aria-busy");
+      this.$("#pending").textContent = "";
+      this.saving = false;
       this.busy = false;
     }
   }
   async save(action, close = false) {
+    this.saving = true;
     await this.api.send(action);
     if (close) this.clear();
     else this.refresh();
@@ -300,8 +321,9 @@ export class Journal {
    ${ach ? `<div class="progress"><span>${icon("trophy")} <b>${count} / ${all.length}</b> ${t("progress")}</span><div><i style="width:${(count * 100) / (all.length || 1)}%"></i></div></div>` : ""}
   </div></section>
   <main class="wrap">
+   ${api.online() ? "" : `<p class="notice" role="status">${icon("triangle-alert")} ${t("offline")}</p>`}
    <div class="toolbar">
-    <div class="switch">${(ach ? ["all", "earned", "locked"] : tabs[tab]).map((k) => btn(ach ? "filter" : "kind", t(ach ? k : k + "s"), ach ? "" : glyphs[k], selected(ach ? this.filter === k : kind === k), k)).join("")}</div>
+    <div class="switch">${(ach ? ["all", "earned", "locked"] : tabs[tab]).map((k) => btn(ach ? "filter" : "kind", t(ach ? k : k === "theory" ? "theories" : k + "s"), ach ? "" : glyphs[k], selected(ach ? this.filter === k : kind === k), k)).join("")}</div>
     <div class="row controls">
      ${ach ? pick("person", ["party", ...this.players.map((u) => u.id)], this.person, (k) => (k === "party" ? t("party") : this.name(k))) : ""}
      ${kind === "npc" ? pick("filter", ["all", ...relations, "dead"], this.filter) : ""}
@@ -511,14 +533,17 @@ export class Journal {
   }
   picker(insert) {
     const { api, t } = this;
+    const upload = api.user.can("FILES_UPLOAD"),
+      browse = api.user.can("FILES_BROWSE");
     this.insert = insert;
     const picker = this.$("#picker");
     this.$("#panel").inert = true;
     picker.hidden = false;
     picker.innerHTML = `<section role="dialog" aria-label="${t("choose")}" class="sheet">
    <div class="row head"><h2>${t("choose")}</h2>${btn("close", t("close"), "x", "square")}</div>
-   <div class="row">${btn("upload", t("upload"), "upload")}${btn("browse", t("icons"), "library", "", "icons")}
+   <div class="row">${btn("upload", t("upload"), "upload", "", "", upload ? "" : "disabled")}${btn("browse", t("icons"), "library", "", "icons", browse ? "" : "disabled")}
     <input type="file" id="file" hidden accept="image/png,image/jpeg,image/gif,image/webp,image/avif"></div>
+    ${upload && browse ? "" : `<small>${upload ? "" : t("uploadAccess")} ${browse ? "" : t("browseAccess")}</small>`}
     ${insert ? `<label>${t("caption")}<input id="caption" maxlength="160"></label>` : ""}
     <form><label>${t("local")}<input name="path" placeholder="icons/…" maxlength="512" required></label><button type="submit">${t("choose")}</button></form>
     <div class="swatches">${swatches(api.route, t)}</div>

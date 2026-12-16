@@ -152,6 +152,7 @@ Hooks.once("init", () => {
 Hooks.once("ready", () => {
   const api = {
     user: game.user,
+    online: () => Boolean(game.users.activeGM),
     users,
     entries,
     route,
@@ -165,6 +166,7 @@ Hooks.once("ready", () => {
     t: (key) => translate(api.locale(), key),
   };
   journal = new Journal(api);
+  Hooks.on("userConnected", () => journal.refresh());
   game.modules.get(ID).api = {
     open: () => journal.open(),
     toggle: () => journal.toggle(),

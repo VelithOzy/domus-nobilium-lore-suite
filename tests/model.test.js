@@ -110,7 +110,13 @@ test("images stay local and prose escapes HTML", () => {
     "<script>alert(0)</script>\n![<x>](icons/eye.svg)\n![](//evil.test/a.png)\n**bold**",
     (x) => x,
   );
-  assert.doesNotMatch(html, /<script>|<x>|src="\/\//);
+  assert.ok(html.includes("<p>&lt;script&gt;alert(0)&lt;/script&gt;</p>"));
+  assert.ok(html.includes("<figcaption>&lt;x&gt;</figcaption>"));
+  assert.ok(html.includes("<p>![](//evil.test/a.png)</p>"));
+  assert.equal(
+    prose("<SCRIPT>untrusted</SCRIPT>", (x) => x),
+    "<p>&lt;SCRIPT&gt;untrusted&lt;/SCRIPT&gt;</p>",
+  );
   assert.match(html, /<strong>bold<\/strong>/);
   assert.equal(html.match(/<img/g).length, 1);
 });

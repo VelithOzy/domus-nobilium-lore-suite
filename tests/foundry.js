@@ -80,6 +80,10 @@ window.receive = (sender, msg) => {
     settings.journal.onChange();
   } else handlers.updateUser(game.users.get(msg.doc), msg.changed, {}, sender);
 };
+window.setOnline = (online) => {
+  game.users.activeGM = online ? users[0] : null;
+  handlers.userConnected(users[0], online);
+};
 await import("../scripts/main.js");
 handlers.init();
 game.ready = true;
