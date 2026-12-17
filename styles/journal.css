@@ -27,6 +27,9 @@
   --cold: #a8cbe0;
   --cold-bg: #16212a;
   --cold-rule: #36505f;
+  --brainrot: #d5acf9;
+  --brainrot-bg: #2a1936;
+  --brainrot-rule: #674280;
   --serif: dn-literata, Georgia, "Times New Roman", serif;
   --base: dn-source-sans-3, system-ui, sans-serif;
   /* Long reading text. The reader's font and size preferences set these through the host's attributes. */
@@ -455,6 +458,35 @@ label.check {
 .folder.add svg {
   color: var(--gold);
 }
+#list [data-drag] .hit {
+  cursor: grab;
+}
+#list article.over {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+}
+#list article.over::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  background: var(--gold-hi);
+  border-radius: 2px;
+  inset: 0 auto 0 -8px;
+  width: 3px;
+}
+#list article.over.after::after {
+  left: auto;
+  right: -8px;
+}
+#list:is(.ledgers, .docs) article.over::after {
+  inset: 0 0 auto;
+  width: auto;
+  height: 3px;
+}
+#list:is(.ledgers, .docs) article.over.after::after {
+  top: auto;
+  bottom: 0;
+}
 .dragging .folder[data-drop] {
   box-shadow: inset 0 0 0 1px dashed var(--rule);
   outline: 1px dashed #5a4c44;
@@ -790,6 +822,9 @@ h1 {
 }
 .mark.cold {
   color: var(--cold);
+}
+.mark.brainrot {
+  color: var(--brainrot);
 }
 
 /* Achievements: roster, medals and portraits */
@@ -1522,6 +1557,11 @@ button.face:focus-visible {
   border-color: var(--cold-rule);
   background: var(--cold-bg);
 }
+.tag.brainrot {
+  color: var(--brainrot);
+  border-color: var(--brainrot-rule);
+  background: var(--brainrot-bg);
+}
 .line {
   display: inline-flex;
   flex-wrap: wrap;
@@ -1566,6 +1606,11 @@ button.face:focus-visible {
   color: var(--cold);
   border-color: var(--cold);
   background: var(--cold-bg);
+}
+.heat-note.brainrot {
+  color: var(--brainrot);
+  border-color: var(--brainrot);
+  background: var(--brainrot-bg);
 }
 
 /* Empty and no-results states */
@@ -1842,7 +1887,7 @@ dd {
 .verdict-row {
   gap: 14px;
 }
-/* The GM's verdict and hot-or-cold hint on a theory. */
+/* The verdict and hot-or-cold hint on a theory. */
 .judge {
   display: grid;
   gap: 12px;
@@ -1922,6 +1967,11 @@ dd {
   color: var(--cold);
   background: var(--cold-bg);
   box-shadow: inset 0 0 0 1px var(--cold-rule);
+}
+.segmented .selected.brainrot {
+  color: var(--brainrot);
+  background: var(--brainrot-bg);
+  box-shadow: inset 0 0 0 1px var(--brainrot-rule);
 }
 .discussion {
   display: grid;

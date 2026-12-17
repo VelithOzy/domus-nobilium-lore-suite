@@ -30,8 +30,8 @@ const labels = {
     "Marcos do grupo e quem já chegou lá.",
   ],
   aboutachievementGM: [
-    "Milestones of the party. Click a player's portrait to grant or take back an achievement.",
-    "Marcos do grupo. Clique no retrato de um jogador para conceder ou retirar a conquista.",
+    "Milestones of the party. Drag cards to reorder. Click a player's portrait to grant or take back an achievement.",
+    "Marcos do grupo. Arraste os cartões para reordenar. Clique no retrato de um jogador para conceder ou retirar a conquista.",
   ],
   aboutnpc: [
     "People the party has met, trusted or crossed.",
@@ -50,8 +50,8 @@ const labels = {
     "Cidades, regiões e mapas por onde o grupo passou.",
   ],
   abouttheory: [
-    "The party's suspicions. Vote, argue and wait for the GM's verdict.",
-    "Suspeitas do grupo. Vote, discuta e aguarde o veredito do mestre.",
+    "The party's suspicions. Vote, argue and wait for the verdict.",
+    "Suspeitas do grupo. Vote, discuta e aguarde o veredito.",
   ],
   aboutprelude: [
     "Character stories from before and beside the campaign.",
@@ -146,10 +146,12 @@ const labels = {
   hot: ["Hot", "Quente"],
   warm: ["Warm", "Morno"],
   cold: ["Cold", "Frio"],
+  brainrot: ["Brainrot", "Brainrot"],
   hotHint: ["You're onto something.", "Vocês estão no caminho certo."],
   warmHint: ["There's something here.", "Tem alguma coisa aí."],
   coldHint: ["Off track.", "Pista errada."],
-  gmCall: ["GM's call", "Decisão do Mestre"],
+  brainrotHint: ["Even the dice are confused.", "Até os dados ficaram confusos."],
+  gmCall: ["Theory review", "Avaliação da teoria"],
   foldersOf: ["{kind} folders", "Pastas de {kind}"],
   // For gods and entities, a folder is a pantheon.
   "foldersOf:pantheon": ["Pantheons", "Panteões"],
@@ -266,7 +268,7 @@ const labels = {
   sizeNormal: ["Normal", "Normal"],
   sizeLarge: ["Large", "Grande"],
   sizeXlarge: ["Extra large", "Muito grande"],
-  gmTools: ["GM tools", "Ferramentas do mestre"],
+  journalTools: ["Journal tools", "Ferramentas do diário"],
   export: ["Download journal backup", "Baixar cópia do diário"],
   exportHint: [
     "The backup includes text and image paths, not the image files.",
@@ -335,21 +337,22 @@ const labels = {
   unvote: ["Remove vote", "Retirar voto"],
   popular: ["Most votes", "Mais votadas"],
   recent: ["Newest", "Mais recentes"],
+  manual: ["Manual order", "Ordem manual"],
   status: ["Verdict", "Veredito"],
   recorded: ["Recorded by", "Registrado por"],
   by: ["by", "por"],
   author: ["Author", "Autor"],
   authorHint: [
-    "Only the author and the GM can edit this entry.",
-    "Só o autor e o mestre podem editar este registro.",
+    "The author, trusted players and GMs can edit this entry.",
+    "O autor, jogadores de confiança e mestres podem editar este registro.",
   ],
   readOnly: [
-    "Read-only · only {author} and the GM can edit",
-    "Somente leitura · só {author} e o mestre podem editar",
+    "Read-only · {author}, trusted players and GMs can edit",
+    "Somente leitura · {author}, jogadores de confiança e mestres podem editar",
   ],
   readOnlyGM: [
-    "Read-only · only the GM can edit",
-    "Somente leitura · só o mestre pode editar",
+    "Read-only · trusted players and GMs can edit",
+    "Somente leitura · jogadores de confiança e mestres podem editar",
   ],
   folder: ["Folder", "Pasta"],
   folders: ["Folders", "Pastas"],

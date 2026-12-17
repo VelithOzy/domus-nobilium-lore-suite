@@ -1,4 +1,5 @@
 // Frame a picture the way its entry shows it, then upload a small WebP of that frame.
+import { cardSize, resize } from "./thumbnails.js";
 import { validImage } from "./model.js";
 import { escape as esc, icon } from "./render.js";
 
@@ -399,11 +400,20 @@ class Cropper {
     );
   }
   async use(file) {
-    const path = await this.journal.api.upload(file);
+    const { api, editKind } = this.journal;
+    const path = await api.upload(file);
+    // A failed derivative must never prevent using the original.
+    let thumbnail = "";
+    try {
+      const blob = await resize(file, cardSize(editKind));
+      if (blob) thumbnail = await api.upload(blob);
+    } catch (error) {
+      console.warn("Could not save the card thumbnail", error);
+    }
     this.close();
     // Always the entry picture, even if the text's image picker was used earlier.
     this.journal.insert = false;
-    this.journal.choose(path);
+    this.journal.choose(path, thumbnail);
   }
   close() {
     if (this.closed) return;
