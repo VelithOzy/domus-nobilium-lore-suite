@@ -69,6 +69,10 @@ function sources() {
   return [...out];
 }
 const currentGM = () => game.users.activeGM?.id === game.user.id;
+// Who stores changes on this client: the active GM, or, while no GM is connected, a user Foundry
+// lets write world settings. The module grants that to Trusted Players unless the GM turns it off.
+const writer = () =>
+  currentGM() || (!game.users.activeGM && game.user.can("SETTINGS_MODIFY"));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // Origins that serve this world's own files: its S3 endpoint and buckets, and storage origins the
@@ -127,7 +131,7 @@ async function vouch(action, user) {
 
 function write(action, actorId) {
   const job = queue.then(async () => {
-    if (!currentGM()) throw Error("offline");
+    if (!writer()) throw Error("offline");
     const user = game.users.get(actorId);
     const next = change(
       state(),
@@ -202,7 +206,7 @@ function errorCode(err) {
     : "failed";
 }
 async function send(action) {
-  if (currentGM()) return write(action, game.user.id);
+  if (writer()) return write(action, game.user.id);
   if (!game.users.activeGM) throw Error("offline");
   const token = foundry.utils.randomID(16);
   const request = JSON.stringify({ token, action });
@@ -373,6 +377,17 @@ Hooks.once("init", () => {
     type: Object,
     default: { hosts: [] },
   });
+  game.settings.register(ID, "trustedWrite", {
+    name: pt ? "Jogadores Confiáveis salvam sem o Mestre" : "Trusted Players save without a GM",
+    hint: pt
+      ? "Dá aos Jogadores Confiáveis a permissão do Foundry de alterar configurações do mundo, para que editem o diário com o Mestre desconectado. Essa permissão também deixa eles mudarem outras configurações do mundo."
+      : "Gives Trusted Players Foundry's permission to modify world settings, so they can edit the journal while no GM is connected. That permission also lets them change other world settings.",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+    onChange: () => trust().catch((err) => report("could not update the Trusted Player permission", err)),
+  });
   game.settings.register(ID, "language", {
     name: pt ? "Idioma do Domus Nobilium" : "Domus Nobilium language",
     scope: "user",
@@ -413,10 +428,25 @@ Hooks.once("init", () => {
   });
 });
 
+// Keeps Foundry's "Modify Configuration Settings" permission in step with the trustedWrite setting.
+async function trust() {
+  if (!currentGM()) return;
+  const TRUSTED = CONST.USER_ROLES.TRUSTED;
+  const permissions = game.settings.get("core", "permissions") ?? {};
+  const roles = permissions.SETTINGS_MODIFY ?? [CONST.USER_ROLES.ASSISTANT, CONST.USER_ROLES.GAMEMASTER];
+  const on = game.settings.get(ID, "trustedWrite");
+  if (roles.includes(TRUSTED) === on) return;
+  await game.settings.set("core", "permissions", {
+    ...permissions,
+    SETTINGS_MODIFY: on ? [...roles, TRUSTED].sort() : roles.filter((r) => r !== TRUSTED),
+  });
+}
+
 Hooks.once("ready", () => {
+  trust().catch((err) => report("could not update the Trusted Player permission", err));
   const api = {
     user: game.user,
-    online: () => Boolean(game.users.activeGM),
+    online: () => Boolean(game.users.activeGM) || game.user.can("SETTINGS_MODIFY"),
     users,
     entries,
     manual: (kind) => kind === "achievement" || setting(shard(kind)).manual === true,

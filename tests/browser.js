@@ -1271,7 +1271,7 @@ async function images() {
   await player.bringToFront();
   await go(player, "npc");
   await player.evaluate(
-    () => (game.user.can = (perm) => perm !== "FILES_UPLOAD"),
+    () => (game.user.files = (perm) => perm !== "FILES_UPLOAD"),
   );
   await newEntry(player, "Wren");
   await player.locator('#panel [data-act="image"]').click();
@@ -1296,12 +1296,12 @@ async function images() {
   await player.keyboard.press("Escape");
   await player.locator("#picker").waitFor({ state: "hidden" });
   await closePanel(player);
-  await player.evaluate(() => (game.user.can = () => true));
+  await player.evaluate(() => (game.user.files = () => true));
 
   // A trusted player without any file permission; then with a web image.
   await trusted.bringToFront();
   await go(trusted, "npc");
-  await trusted.evaluate(() => (game.user.can = () => false));
+  await trusted.evaluate(() => (game.user.files = () => false));
   await newEntry(trusted, "Ilse");
   await trusted.locator('#panel [data-act="image"]').click();
   assert.ok(await trusted.locator('#picker [data-act="upload"]').isDisabled());
@@ -1312,7 +1312,7 @@ async function images() {
   );
   await trusted.keyboard.press("Escape");
   await trusted.locator("#picker").waitFor({ state: "hidden" });
-  await trusted.evaluate(() => (game.user.can = () => true));
+  await trusted.evaluate(() => (game.user.files = () => true));
   await trusted.locator('#panel [data-act="image"]').click();
   await expectText(
     trusted.locator("#picker form.path label"),
@@ -1504,7 +1504,21 @@ async function offline() {
   assert.equal((await stored("chronicle", "Session one")).author, "player");
   await go(gm, "chronicle");
   await card(gm, "Session one").waitFor();
-  step("offline: notice, draft kept, retry after reconnect");
+
+  // The GM's client granted Trusted Players the setting permission; Mira saves with no GM.
+  const { trusted } = pages;
+  assert.deepEqual((await world()).permissions.SETTINGS_MODIFY, [2, 3, 4]);
+  await trusted.bringToFront();
+  await trusted.evaluate((w) => window.receive("gm", { world: w }), await world());
+  await trusted.evaluate(() => setOnline(false));
+  await go(trusted, "chronicle");
+  assert.equal(await trusted.locator("main .notice").count(), 0);
+  await newEntry(trusted, "Without the GM", { body: "Mira keeps the record." });
+  await save(trusted);
+  await card(gm, "Without the GM").waitFor();
+  assert.equal((await stored("chronicle", "Without the GM")).author, "trusted");
+  await trusted.evaluate(() => setOnline(true));
+  step("offline: notice, draft kept, retry after reconnect, trusted saves alone");
 }
 
 // Reading font and text size are per user and only change the long reading text.

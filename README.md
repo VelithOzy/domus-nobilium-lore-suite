@@ -86,7 +86,8 @@ If an upload or the file browser fails, the message shows the reason Foundry gav
 - All entries are visible to the group.
 - **Players** can create NPCs, factions, gods and entities, places, theories, preludes, chronicles and folders, vote and comment. They can edit or delete their own entries, folders and comments, and read everyone else's.
 - **Trusted Players** and **GMs** can edit, organize and delete all entries and folders, moderate comments, manage achievements, assign authors, add web images and set verdicts and hints. Trusted Players still appear in the player roster.
-- A GM must be connected to save changes. Without one, everyone can still read. A failed save keeps the draft open so you can try again when a GM reconnects.
+- Players need a connected GM to save changes. Without one, they can still read, and a failed save keeps the draft open so they can try again when a GM reconnects.
+- Trusted Players save even when no GM is connected. To allow this, the module gives Trusted Players Foundry's **Modify Configuration Settings** permission the next time a GM logs in. That permission also lets them change other world settings. A GM can turn off **Trusted Players save without a GM** in the module settings to take it back.
 
 The journal is stored in world settings. Foundry controls file browsing and uploads through role permissions. Uploads are stored with the module's persistent files, or in a `domus-nobilium-lore-suite` folder of the world's file storage when the host doesn't allow that. GMs and Trusted Players can select **Download journal backup** under **Settings**. It includes text and image paths, not the image files. Keep a separate backup of the world and files.
 
