@@ -1,6 +1,7 @@
 import {
   ID,
   change,
+  mayManage,
   kinds,
   imageLines,
   originOf,
@@ -101,9 +102,9 @@ async function remember(path) {
 // world's own once the host lists that very file in a folder this module uploads to.
 async function vouch(action, user) {
   const known = hosts();
-  if (user?.role >= 2 || !["create", "edit"].includes(action?.op)) return known;
+  if (mayManage(user) || !["create", "edit"].includes(action?.op)) return known;
   const data = action.data ?? {};
-  const fresh = [data.image, ...imageLines(data.body), ...imageLines(data.notes)].filter(
+  const fresh = [data.image, data.thumbnail, ...imageLines(data.body), ...imageLines(data.notes)].filter(
     (url) => webImage(url) && !known.includes(originOf(url)),
   );
   if (!fresh.length) return known;
@@ -137,13 +138,20 @@ function write(action, actorId) {
       Date.now(),
       await vouch(action, user),
     );
+    const reordered = action.op === "reorder"
+      ? next.entries.find((e) => e.id === action.id).kind
+      : null;
     if (!same(next.folders, folders()))
       await game.settings.set(ID, "folders", { folders: next.folders });
     for (const kind of kinds) {
       if (kind === "achievement") continue;
       const list = next.entries.filter((e) => e.kind === kind);
-      if (!same(list, setting(shard(kind)).entries ?? []))
-        await game.settings.set(ID, shard(kind), { entries: list });
+      const previous = setting(shard(kind));
+      if (kind === reordered || !same(list, previous.entries ?? []))
+        await game.settings.set(ID, shard(kind), {
+          entries: list,
+          manual: kind === reordered || previous.manual === true,
+        });
     }
     const achievements = next.entries.filter((e) => e.kind === "achievement");
     if (!same(achievements, setting("journal").entries ?? []))
@@ -411,6 +419,7 @@ Hooks.once("ready", () => {
     online: () => Boolean(game.users.activeGM),
     users,
     entries,
+    manual: (kind) => kind === "achievement" || setting(shard(kind)).manual === true,
     folders,
     face,
     tint,
@@ -431,7 +440,7 @@ Hooks.once("ready", () => {
   journal = new Journal(api);
   Hooks.on("userConnected", () => journal.refresh());
   Hooks.on("updateUser", (doc, changed) => {
-    if ("character" in changed || "avatar" in changed || "color" in changed)
+    if ("role" in changed || "character" in changed || "avatar" in changed || "color" in changed)
       journal.refresh();
   });
   Hooks.on("updateActor", (actor, changed) => {

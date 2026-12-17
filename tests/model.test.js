@@ -181,7 +181,7 @@ describe("permissions by role and kind", () => {
     assert.equal(mayCreate(null, "npc"), false);
   });
 
-  test("mayEdit: GMs, or the author while their role still allows the kind", () => {
+  test("mayEdit: journal managers, or the author while their role still allows the kind", () => {
     const trophy = { kind: "achievement", author: "trusted" };
     const npc = { kind: "npc", author: "player" };
     assert.equal(mayEdit(trusted, trophy), true);
@@ -189,17 +189,17 @@ describe("permissions by role and kind", () => {
     assert.equal(mayEdit(player, npc), true);
     assert.equal(mayEdit({ ...player, role: 0 }, npc), false);
     assert.equal(mayEdit(other, npc), false);
-    assert.equal(mayEdit(trusted, npc), false);
+    assert.equal(mayEdit(trusted, npc), true);
     assert.equal(mayEdit(gm, trophy), true);
     assert.equal(mayEdit(assistant, npc), true);
   });
 
-  test("mayFolder: GMs and the folder's author", () => {
+  test("mayFolder: journal managers and the folder's author", () => {
     const folder = { kind: "npc", author: "player" };
     assert.equal(mayFolder(player, folder), true);
     assert.equal(mayFolder({ ...player, role: 0 }, folder), false);
     assert.equal(mayFolder(other, folder), false);
-    assert.equal(mayFolder(trusted, folder), false);
+    assert.equal(mayFolder(trusted, folder), true);
     assert.equal(mayFolder(assistant, folder), true);
     assert.equal(mayFolder(gm, folder), true);
   });
@@ -219,11 +219,11 @@ describe("permissions by role and kind", () => {
       }
     });
 
-    test(`${kind}: the author and GMs may edit and delete, nobody else`, () => {
+    test(`${kind}: authors and journal managers may edit and delete`, () => {
       const author = authorOf(kind);
       const w = new World();
       const e = w.create(author, kind);
-      for (const user of [nobody, other, trusted].filter((u) => u !== author)) {
+      for (const user of [nobody, other]) {
         w.rejects(user, w.editOf(e.id, { title: "Hijacked" }), "forbidden");
         w.rejects(user, { op: "delete", id: e.id, revision: 1 }, "forbidden");
       }
@@ -240,11 +240,52 @@ describe("permissions by role and kind", () => {
       w.run(author, { op: "delete", id: e.id, revision: 4 });
       assert.equal(w.get(e.id), undefined);
 
-      const theirs = w.create(author, kind);
-      w.run(gm, { op: "delete", id: theirs.id, revision: 1 });
+      const theirs = w.create(gm, kind);
+      const edited = w.edit(trusted, theirs.id, { title: "Updated by a trusted player" });
+      assert.equal(edited.title, "Updated by a trusted player");
+      assert.equal(edited.author, gm.id);
+      w.run(trusted, { op: "delete", id: theirs.id, revision: edited.revision });
       assert.deepEqual(w.state.entries, []);
     });
   }
+});
+
+describe("shared order", () => {
+  for (const kind of kinds) test(kind + ": managers move cards in both directions", () => {
+    const w = new World();
+    const a = w.create(gm, kind, { title: "A" });
+    const b = w.create(gm, kind, { title: "B" });
+    const c = w.create(gm, kind, { title: "C" });
+    const move = { op: "reorder", id: a.id, target: c.id, sort: "title" };
+    w.rejects(player, move, "forbidden");
+    w.run(trusted, move);
+    assert.deepEqual(w.state.entries, [b, c, a]);
+    w.run(gm, { op: "reorder", id: a.id, target: b.id });
+    assert.deepEqual(w.state.entries, [a, b, c]);
+  });
+
+  test("missing, cross-kind and cross-pantheon targets are refused", () => {
+    const w = new World();
+    const folder = w.folder(gm, "pantheon", "Olympus");
+    const a = w.create(player, "pantheon", { folder: folder.id });
+    const b = w.create(gm, "pantheon");
+    const c = w.create(gm, "npc");
+    const move = { op: "reorder", id: a.id };
+    w.rejects(player, { ...move, target: b.id }, "forbidden");
+    w.rejects(gm, { ...move, target: "gone" }, "missing");
+    for (const target of [a.id, b.id, c.id])
+      w.rejects(trusted, { ...move, target }, "invalid");
+  });
+});
+
+test("cover thumbnails follow the original and obey the same storage rules", () => {
+  const w = new World();
+  const thumbnail = "worlds/demo/small.webp";
+  const a = w.create(player, "npc", { image: medalArt, thumbnail });
+  assert.equal(w.edit(player, a.id, { title: "New" }).thumbnail, thumbnail);
+  w.rejects(player, w.editOf(a.id, { thumbnail: web("other") }), "remote");
+  w.rejects(gm, w.editOf(a.id, { thumbnail: "javascript:bad" }), "invalid");
+  assert.equal(w.edit(player, a.id, { image: "another.jpg" }).thumbnail, undefined);
 });
 
 describe("every change", () => {
@@ -647,10 +688,10 @@ describe("editing and deleting", () => {
     w.rejects(player, w.editOf(e.id, { folder: "ghost" }), "invalid");
   });
 
-  test("only GMs hand an entry to another existing account", () => {
+  test("journal managers hand an entry to another existing account", () => {
     const w = new World();
     const e = w.create(player, "prelude");
-    assert.equal(w.edit(gm, e.id, { author: "other" }).author, "other");
+    assert.equal(w.edit(trusted, e.id, { author: "other" }).author, "other");
     assert.equal(
       w.edit(assistant, e.id, { author: "trusted" }).author,
       "trusted",
@@ -702,7 +743,7 @@ describe("editing and deleting", () => {
     const w = new World();
     assert.equal(w.create(player, "prelude", { author: "other" }).author, "player");
     assert.equal(w.create(player, "prelude", { author: "gm" }).author, "player");
-    assert.equal(w.create(trusted, "achievement", { author: "gm" }).author, "trusted");
+    assert.equal(w.create(trusted, "achievement", { author: "gm" }).author, "gm");
   });
 
   test("the author is always someone the entry's kind lets write", () => {
@@ -758,12 +799,12 @@ describe("who may change a prelude", () => {
     const w = new World();
     const shelf = w.folder(player, "prelude", "Childhood");
     const e = w.create(player, "prelude");
-    for (const user of [other, trusted, nobody]) refused(w, user, e.id, shelf.id);
+    for (const user of [other, nobody]) refused(w, user, e.id, shelf.id);
     allowed(w, player, e.id, shelf.id);
   });
 
-  test("GMs change anyone's", () => {
-    for (const user of [gm, assistant]) {
+  test("journal managers change anyone's", () => {
+    for (const user of [gm, assistant, trusted]) {
       const w = new World();
       const shelf = w.folder(gm, "prelude", "Childhood");
       allowed(w, user, w.create(player, "prelude").id, shelf.id);
@@ -785,17 +826,17 @@ describe("who may change a prelude", () => {
     allowed(w, other, e.id, shelf.id);
   });
 
-  test("a prelude written by the GM, or whose author is gone, is the GMs' alone", () => {
+  test("a prelude written by the GM, or whose author is gone, can be edited by journal managers", () => {
     const w = new World();
     const shelf = w.folder(gm, "prelude", "Childhood");
     const mine = w.create(gm, "prelude");
-    for (const user of [player, other, trusted]) refused(w, user, mine.id, shelf.id);
+    for (const user of [player, other]) refused(w, user, mine.id, shelf.id);
     allowed(w, assistant, mine.id, shelf.id);
 
     // An account deleted from the world.
     const orphan = { ...w.create(player, "prelude"), author: "ghost" };
     w.state = { ...w.state, entries: [orphan] };
-    for (const user of [player, other, trusted]) refused(w, user, orphan.id, shelf.id);
+    for (const user of [player, other]) refused(w, user, orphan.id, shelf.id);
     assert.equal(mayEdit(gm, orphan), true);
     // The GM may still hand it to someone, who may then edit it.
     w.edit(gm, orphan.id, { author: "other" });
@@ -807,19 +848,19 @@ describe("achievements", () => {
   const starters = (lang) =>
     templates(lang).map(([title, subtitle]) => ({ title, subtitle }));
 
-  test("the GM adds the nine starter achievements once, in order, in either language", () => {
-    for (const lang of ["en", "pt-BR"]) {
+  test("journal managers add the nine starters once, in order, in either language", () => {
+    for (const [lang, manager] of [["en", gm], ["pt-BR", trusted]]) {
       const w = new World();
       const data = starters(lang);
-      w.rejects(trusted, { op: "starter", data }, "forbidden");
-      w.run(gm, { op: "starter", data });
+      w.rejects(player, { op: "starter", data }, "forbidden");
+      w.run(manager, { op: "starter", data });
       assert.deepEqual(
         w.state.entries.map((e) => e.title),
         data.map((d) => d.title),
       );
       for (const e of w.state.entries) {
         assert.equal(e.kind, "achievement");
-        assert.equal(e.author, "gm");
+        assert.equal(e.author, manager.id);
         assert.equal(e.image, "");
         assert.deepEqual(e.awards, []);
       }
@@ -866,10 +907,10 @@ describe("achievements", () => {
     assert.equal(w.edit(trusted, kept.id, { subtitle: "Edited." }).image, medalArt);
   });
 
-  test("only GMs award and revoke; awarding twice changes nothing", () => {
+  test("journal managers award and revoke; awarding twice changes nothing", () => {
     const w = new World();
     const a = w.create(trusted, "achievement");
-    for (const user of [trusted, player])
+    for (const user of [player, other])
       for (const op of ["award", "revoke"])
         w.rejects(user, { op, id: a.id, players: ["player"] }, "forbidden");
 
@@ -923,7 +964,7 @@ describe("achievements", () => {
     w.rejects(gm, { op: "award", id: "ghost", players: ["player"] }, "missing");
   });
 
-  test("once awarded, only GMs may change or delete an achievement", () => {
+  test("once awarded, journal managers can still change or delete an achievement", () => {
     const w = new World();
     const a = w.create(trusted, "achievement");
     assert.equal(
@@ -931,16 +972,15 @@ describe("achievements", () => {
       2,
     );
     w.run(gm, { op: "award", id: a.id, players: ["player"] });
-    w.rejects(trusted, w.editOf(a.id, { title: "Rewritten" }), "forbidden");
-    w.rejects(trusted, { op: "delete", id: a.id, revision: 2 }, "forbidden");
-    const edited = w.edit(gm, a.id, { title: "Rewritten" });
+    w.rejects(player, w.editOf(a.id, { title: "Rewritten" }), "forbidden");
+    w.rejects(player, { op: "delete", id: a.id, revision: 2 }, "forbidden");
+    const edited = w.edit(trusted, a.id, { title: "Rewritten" });
     assert.equal(edited.title, "Rewritten");
     assert.equal(edited.awards.length, 1);
-    // Taking it back from everyone returns control to the author.
     w.run(gm, { op: "revoke", id: a.id, players: ["player"] });
     assert.equal(w.edit(trusted, a.id, { title: "Mine again" }).revision, 4);
     w.run(gm, { op: "award", id: a.id, players: ["other"] });
-    w.run(gm, { op: "delete", id: a.id, revision: 4 });
+    w.run(trusted, { op: "delete", id: a.id, revision: 4 });
     assert.equal(w.get(a.id), undefined);
   });
 });
@@ -980,7 +1020,7 @@ describe("theories", () => {
       w.rejects(player, { op: "comment", id: t.id, text }, "invalid");
   });
 
-  test("comment authors and GMs remove comments, nobody else", () => {
+  test("comment authors and journal managers remove comments", () => {
     const w = new World();
     const t = w.create(player, "theory");
     w.on(player, "comment", t.id, { text: "Mine" });
@@ -988,25 +1028,24 @@ describe("theories", () => {
     const [mine, theirs] = w.get(t.id).comments.map((c) => c.id);
     const remove = (comment) => ({ op: "removeComment", id: t.id, comment });
     w.rejects(other, remove(mine), "forbidden");
-    w.rejects(trusted, remove(mine), "forbidden");
     w.rejects(player, remove(theirs), "forbidden"); // owning the theory is not enough
     w.rejects(player, remove("ghost"), "forbidden");
     w.run(player, remove(mine));
-    w.run(gm, remove(theirs));
+    w.run(trusted, remove(theirs));
     assert.deepEqual(w.get(t.id).comments, []);
   });
 
-  test("only GMs give the verdict", () => {
+  test("journal managers give the verdict", () => {
     const w = new World();
     const t = w.create(player, "theory");
-    for (const user of [player, trusted])
+    for (const user of [player, other])
       w.rejects(
         user,
         { op: "status", id: t.id, status: "confirmed" },
         "forbidden",
       );
     for (const status of states)
-      assert.equal(w.on(gm, "status", t.id, { status }).status, status);
+      assert.equal(w.on(trusted, "status", t.id, { status }).status, status);
     for (const status of ["maybe", "", undefined])
       w.rejects(gm, { op: "status", id: t.id, status }, "forbidden");
     assert.equal(
@@ -1016,14 +1055,14 @@ describe("theories", () => {
     assert.equal(w.get(t.id).revision, 1);
   });
 
-  test("only GMs give the hot-or-cold hint, and may clear it", () => {
+  test("journal managers give the hot-or-cold hint, and may clear it", () => {
     const w = new World();
     const t = w.create(player, "theory");
-    assert.deepEqual(heats, ["hot", "warm", "cold"]);
-    for (const user of [player, trusted])
+    assert.deepEqual(heats, ["hot", "warm", "cold", "brainrot"]);
+    for (const user of [player, other])
       w.rejects(user, { op: "heat", id: t.id, heat: "hot" }, "forbidden");
     for (const heat of heats)
-      assert.equal(w.on(gm, "heat", t.id, { heat }).heat, heat);
+      assert.equal(w.on(trusted, "heat", t.id, { heat }).heat, heat);
     assert.equal(w.on(gm, "heat", t.id, { heat: "" }).heat, "");
     for (const heat of ["boiling", "HOT", undefined, null, 1])
       w.rejects(gm, { op: "heat", id: t.id, heat }, "forbidden");
@@ -1224,13 +1263,13 @@ describe("folders", () => {
     assert.deepEqual(w.state.folders[0], { ...nobles, name: "nobres" });
     w.rejects(player, rename(nobles.id, "GUARDAS"), "exists");
     w.rejects(other, rename(nobles.id, "Mine"), "forbidden");
-    w.rejects(trusted, rename(nobles.id, "Mine"), "forbidden");
+    w.run(trusted, rename(nobles.id, "Nobility"));
     w.rejects(player, rename(nobles.id, ""), "invalid");
     w.rejects(player, rename("ghost", "X"), "missing");
     w.run(gm, rename(guards.id, "Guarda Real"));
     assert.deepEqual(
       w.state.folders.map((f) => f.name),
-      ["nobres", "Guarda Real"],
+      ["Nobility", "Guarda Real"],
     );
   });
 

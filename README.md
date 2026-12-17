@@ -28,7 +28,8 @@ Above the cards:
 
 - **Search** — press **/** to jump to it. Matches names, fields and authors, ignoring accents.
 - **Filter** — achievements by **All**, **Unlocked** or **Locked**. NPCs by attitude or **Dead**. Theories by verdict or hint.
-- **Sort** — **A–Z** or **Newest**. Theories can also sort by **Most votes**.
+- **Sort** — **Manual order**, **A–Z** or **Newest**. Theories also offer **Most votes**. Achievements always follow the shared order.
+- **Reorder** — GMs and Trusted Players can drag a card onto another card in the same grid or list. This saves the order for the whole group. Within Gods & Entities, drag within a pantheon or use the index to change pantheons.
 - **Bookmarks** — show only bookmarked entries. Bookmark an entry from its page. Bookmarks and notification history are local to each browser, world and user.
 
 Open a card to read the entry. Links in the text open other entries, and **Back to …** returns to the previous one.
@@ -38,18 +39,18 @@ Open a card to read the entry. Links in the text open other entries, and **Back 
 Every kind except Achievements can use folders. They hang under the open kind in the index. Select the kind itself to see everything, or **No folder** for entries outside any folder.
 
 - **New folder** adds a folder to the open kind. Names are unique within a kind.
-- Open a folder to **Rename folder** or **Delete folder**. Its entries stay, without a folder. The GM and the folder's creator can do this.
+- Open a folder to **Rename folder** or **Delete folder**. Its entries stay, without a folder. GMs, Trusted Players and the folder's creator can do this.
 - Drag a card you can edit onto a folder in the index to move it.
 - Or pick the **Folder** on the entry page or in the editor.
 - Under **Gods & Entities** a folder is a pantheon, and the labels say **Pantheon**.
 
 ## Achievements
 
-- A GM can add nine editable starters to an empty collection. GMs and Trusted Players can create achievements with a title, subtitle and an optional square image. Without an image, the achievement shows a trophy.
-- Each achievement shows a round portrait for every player: the assigned character's image, else its token image, else the account avatar, else the initials. A GM clicks a portrait to grant the achievement or take it back. Offline players are included.
+- GMs and Trusted Players can add nine editable starters to an empty collection or create achievements with a title, subtitle and an optional square image. Without an image, the achievement shows a trophy.
+- Each achievement shows a round portrait for every player: the assigned character's image, else its token image, else the account avatar, else the initials. A GM or Trusted Player clicks a portrait to grant the achievement or take it back. Offline players are included.
 - The progress row shows **Party** and each player with their count. Select one to filter the gallery.
 - Players see **Achievement unlocked** even with the journal closed. Unlocks missed while offline appear on the next login.
-- After the first award, only a GM can edit or delete the achievement.
+- GMs and Trusted Players can edit or delete achievements even after an award.
 
 ## Lore
 
@@ -62,11 +63,13 @@ A picture is optional. Without one, the card shows the initials.
 
 ## Stories
 
-- **Theories** — Share a suspicion. Each account has one vote. Argue it under **Discussion**. A GM sets the **Verdict** (**Open**, **Confirmed** or **Disproved**) and can give a **Hot or cold?** hint (**Hot**, **Warm** or **Cold**). Everyone sees the hint as a badge.
+- **Theories** — Share a suspicion. Each account has one vote. Argue it under **Discussion**. A GM or Trusted Player sets the **Verdict** (**Open**, **Confirmed** or **Disproved**) and can give a **Hot or cold?** hint (**Hot**, **Warm**, **Cold** or **Brainrot**). Everyone sees the hint as a badge.
 - **Preludes** and **Chronicles** — character histories, session recaps, timelines and letters. Use headings, bold, italics, lists and pictures on their own line, then **Preview** before saving.
-- Only the author and GMs can change a prelude. Everyone else opens it read-only, with a note saying who can edit it. A GM chooses the **Author** when creating or editing an entry, which decides who can edit it.
+- The author, GMs and Trusted Players can change a prelude. Everyone else opens it read-only.
 
 ## Images
+
+Large cover uploads include a small WebP for cards. Opening an entry still shows the full image. For existing local pictures the browser creates and reuses thumbnails as you scroll. External images without thumbnails load on demand.
 
 **Choose image** offers:
 
@@ -82,23 +85,24 @@ If an upload or the file browser fails, the message shows the reason Foundry gav
 
 - All entries are visible to the group.
 - **Players** can create NPCs, factions, gods and entities, places, theories, preludes, chronicles and folders, vote and comment. They can edit or delete their own entries, folders and comments, and read everyone else's.
-- **Trusted Players** can also create achievements and add web images.
-- **GMs** can moderate all content, grant achievements, set verdicts and hints and change an entry's author.
+- **Trusted Players** and **GMs** can edit, organize and delete all entries and folders, moderate comments, manage achievements, assign authors, add web images and set verdicts and hints. Trusted Players still appear in the player roster.
 - A GM must be connected to save changes. Without one, everyone can still read. A failed save keeps the draft open so you can try again when a GM reconnects.
 
-The journal is stored in world settings. Foundry controls file browsing and uploads through role permissions. Uploads are stored with the module's persistent files, or in a `domus-nobilium-lore-suite` folder of the world's file storage when the host doesn't allow that. The GM can select **Download journal backup** under **Settings**. It includes text and image paths, not the image files. Keep a separate backup of the world and files.
+The journal is stored in world settings. Foundry controls file browsing and uploads through role permissions. Uploads are stored with the module's persistent files, or in a `domus-nobilium-lore-suite` folder of the world's file storage when the host doesn't allow that. GMs and Trusted Players can select **Download journal backup** under **Settings**. It includes text and image paths, not the image files. Keep a separate backup of the world and files.
 
 ## Português (Brasil)
 
 Em **Módulos adicionais → Instalar módulo**, cole o endereço do manifesto acima. Ative o módulo no mundo, pressione **J** e escolha **Português (Brasil)** em **Configurações**.
 
 - **Índice** — **Conquistas**, **Lore** (**PNJs**, **Facções**, **Deuses e Entidades**, **Locais**) e **História** (**Teorias**, **Prelúdios**, **Crônicas**). Pressione **/** para buscar. Use os filtros, **Ordenar** e **Favoritos**.
+- **Ordem manual** — mestres e jogadores de confiança podem arrastar um cartão sobre outro na mesma grade ou lista. A ordem fica salva para todo o grupo. Para trocar de panteão, arraste o cartão até a pasta no índice.
 - **Pastas** — todos os tipos, exceto Conquistas, aceitam pastas. Crie com **Nova pasta**. Abra a pasta para renomeá-la ou excluí-la; os registros continuam, sem pasta. Arraste um cartão até a pasta no índice ou escolha a **Pasta** na página do registro. Em **Deuses e Entidades**, cada pasta é um panteão.
-- **Conquistas** — o mestre pode adicionar nove conquistas iniciais em português. Jogadores de confiança também podem criar conquistas. A imagem é quadrada e opcional; sem imagem, aparece um troféu. Só o mestre concede: clique no retrato redondo do jogador na conquista para conceder ou retirar. O retrato é a imagem do personagem atribuído, senão a do token, senão o avatar, senão as iniciais. O jogador vê **Conquista desbloqueada**.
-- **Teorias** — vote, discuta e aguarde o **Veredito** do mestre (**Em discussão**, **Confirmada** ou **Refutada**). O mestre também pode dar uma dica de quente ou frio, que todos veem como selo.
+- **Conquistas** — mestres e jogadores de confiança podem adicionar nove conquistas iniciais ou criar outras. Clique no retrato do jogador para conceder ou retirar uma conquista. O jogador recebe o aviso **Conquista desbloqueada**.
+- **Teorias** — mestres e jogadores de confiança podem dar o **Veredito** (**Em discussão**, **Confirmada** ou **Refutada**) e marcar a dica como **Quente**, **Morno**, **Frio** ou **Brainrot**. Todos podem filtrar por essas opções.
 - **Deuses e Entidades** — um registro por deus ou entidade: epíteto, domínios, símbolos, preceitos e ritos, locais sagrados e anotações. Sem panteão selecionado, os cartões aparecem agrupados por panteão.
-- **Prelúdios** — só o autor e o mestre alteram; os demais abrem somente para leitura. O mestre escolhe o **Autor** ao criar ou editar, e assim define quem pode editar.
+- **Permissões** — mestres e jogadores de confiança podem editar e excluir qualquer registro ou pasta, alterar a autoria, moderar comentários e baixar uma cópia do diário nas configurações. Os demais jogadores podem editar os próprios registros.
 - **Imagens** — **Arquivos do Foundry** (abre o navegador de arquivos do próprio Foundry, e por isso funciona em serviços de hospedagem), **Enviar imagem** (com recorte no formato da imagem do registro; quadrado nas conquistas) ou **Caminho da imagem no Foundry**. Só o mestre e jogadores de confiança adicionam imagens de outros endereços da web. Se o envio falhar, a mensagem mostra o motivo, e o console do navegador (F12) traz os detalhes.
+- **Miniaturas** — ao enviar capas grandes, o diário salva uma versão WebP leve para os cartões. A ficha mantém a imagem em tamanho completo. Para imagens locais antigas, o navegador cria miniaturas conforme você rola a página.
 - **Leitura** — em **Configurações**, cada pessoa escolhe a **Fonte de leitura** (serifada ou sem serifa) e o **Tamanho do texto**.
 
 Tudo no diário é visível para o grupo. Para salvar, um mestre precisa estar conectado.

@@ -64,8 +64,8 @@ export const segmented = (act, label, items, value) =>
         `<button type="button" class="${escape(i.value || "none")} ${i.value === value ? "selected" : ""}" data-act="${act}" data-id="${escape(i.value)}" aria-pressed="${i.value === value}">${i.icon ? icon(i.icon) : ""}<span>${escape(i.label)}</span></button>`,
     )
     .join("")}</div>`;
-export const heatGlyphs = { hot: "flame", warm: "thermometer", cold: "snowflake" };
-export function picture(path, route, cls = "") {
+export const heatGlyphs = { hot: "flame", warm: "thermometer", cold: "snowflake", brainrot: "brain" };
+function imageSource(path, route) {
   if (!safeImage(path) || oldRelic(path)) return "";
   // A web address on Foundry's own server must name a picture file, so a picture can't make
   // every reader's browser call one of Foundry's routes.
@@ -75,12 +75,22 @@ export function picture(path, route, cls = "") {
     !/\.(webp|png|jpe?g|gif|avif|svg|bmp|apng)$/i.test(new URL(path).pathname)
   )
     return "";
-  const src = webImage(path) ? path : route(path);
-  return `<img class="${cls}" src="${escape(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">`;
+  return webImage(path) ? path : route(path);
+}
+export function picture(path, route, cls = "", size = 0, thumbnail = "") {
+  const src = imageSource(path, route);
+  if (!src) return "";
+  const small = size && imageSource(thumbnail, route);
+  const source = small
+    ? `src="${escape(small)}" data-original="${escape(src)}"`
+    : size
+      ? `data-src="${escape(src)}" data-size="${size}"`
+      : `src="${escape(src)}"`;
+  return `<img class="${cls}" ${source} alt="" loading="lazy" decoding="async" draggable="false" referrerpolicy="no-referrer">`;
 }
 // An achievement's square frame. Without a picture it shows the trophy glyph.
-export const seal = (path, route, cls = "") =>
-  `<span class="seal ${cls}">${picture(path, route) || icon("trophy")}</span>`;
+export const seal = (path, route, cls = "", size = 0, thumbnail = "") =>
+  `<span class="seal ${cls}">${picture(path, route, "", size, thumbnail) || icon("trophy")}</span>`;
 export const initials = (name) =>
   String(name ?? "")
     .replace(/\(.*?\)/g, "")
@@ -94,8 +104,8 @@ export const initials = (name) =>
     .slice(0, 1)
     .toUpperCase();
 // A picture over a monogram. When the picture is missing or broken, the monogram stays visible.
-export const frame = (path, name, route, cls = "") =>
-  `<span class="frame ${cls}"><span class="monogram" aria-hidden="true">${escape(initials(name))}</span>${picture(path, route, "art")}</span>`;
+export const frame = (path, name, route, cls = "", size = 0, thumbnail = "") =>
+  `<span class="frame ${cls}"><span class="monogram" aria-hidden="true">${escape(initials(name))}</span>${picture(path, route, "art", size, thumbnail)}</span>`;
 
 function inline(text, resolve) {
   return escape(text)
@@ -240,7 +250,7 @@ export function form(kind, e, t, route, folders, authors) {
         }),
       )
     : "";
-  // The author is who may edit the entry besides the GM.
+  // The author is who may edit the entry besides journal managers.
   const owner = authors
     ? picked(
         "author",
@@ -283,7 +293,7 @@ export function tags(e, t) {
       ? `<span class="tag ${e.status}">${escape(t(e.status))}</span>${heat(e, t)}`
       : "";
 }
-// The GM's hot-or-cold hint on a theory.
+// The hot-or-cold hint on a theory.
 export const heat = (e, t) =>
   heats.includes(e.heat)
     ? `<span class="tag heat ${e.heat}">${icon(heatGlyphs[e.heat])}${escape(t(e.heat))}</span>`

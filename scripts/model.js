@@ -38,14 +38,16 @@ export const limits = {
 };
 export const relations = ["allied", "neutral", "enemy"];
 export const states = ["open", "confirmed", "disproved"];
-// The GM's hot-or-cold hint on a theory, from best to worst. "" means no hint.
-export const heats = ["hot", "warm", "cold"];
+// The hot-or-cold hint on a theory, from best to worst. "" means no hint.
+export const heats = ["hot", "warm", "cold", "brainrot"];
+// Journal management does not confer a Foundry GM role or file permissions.
+export const mayManage = (user) => Boolean(user?.isGM || user?.role >= 2);
 export const mayCreate = (user, kind) =>
-  Boolean(user?.role >= 1 && (kind !== "achievement" || user.role >= 2));
+  Boolean(user?.role >= 1 && (kind !== "achievement" || mayManage(user)));
 export const mayEdit = (user, entry) =>
-  user.isGM || (entry.author === user.id && mayCreate(user, entry.kind));
+  mayManage(user) || (entry.author === user.id && mayCreate(user, entry.kind));
 export const mayFolder = (user, folder) =>
-  user.isGM || (folder.author === user.id && user.role >= 1);
+  mayManage(user) || (folder.author === user.id && user.role >= 1);
 // Earlier versions bundled nine achievement icons at these paths. The files are gone:
 // achievements that still point at one show the placeholder and drop it when saved.
 export const oldRelic = (path) =>
@@ -169,10 +171,15 @@ function details(input, kind, user, old, hosts = []) {
     // Without a picture, entities show a monogram and achievements a placeholder.
     requireThat(safeImage(image) || image === "");
     data.image = image;
+    const thumbnail = input.thumbnail ?? (image === old?.image ? old.thumbnail : "");
+    if (thumbnail) {
+      requireThat(image && safeImage(thumbnail));
+      data.thumbnail = thumbnail;
+    }
   }
   // Players keep web images that are already there and may add ones from the world's own
   // file storage (the GM passes its origins as `hosts`), but no other web address.
-  if (user.role < 2) {
+  if (!mayManage(user)) {
     const stored = (url) => hosts.includes(originOf(url));
     for (const field of ["body", "notes"]) {
       if (!(field in data)) continue;
@@ -180,8 +187,9 @@ function details(input, kind, user, old, hosts = []) {
       for (const url of imageLines(data[field]))
         requireThat(before.has(url) || stored(url), "remote");
     }
-    if (webImage(data.image))
-      requireThat(old?.image === data.image || stored(data.image), "remote");
+    for (const key of ["image", "thumbnail"])
+      if (webImage(data[key]))
+        requireThat(old?.[key] === data[key] || stored(data[key]), "remote");
   }
   return data;
 }
@@ -195,6 +203,16 @@ const same = (a, b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
 // Who may be named author of an entry: an account whose role still lets it write that kind,
 // so that being the author always means being able to edit.
 export const mayAuthor = (user, kind) => Boolean(user) && mayCreate(user, kind);
+
+// Manual order is the order stored in the world's collection.
+export function sortEntries(list, sort, locale) {
+  if (sort === "title") {
+    const collator = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
+    list.sort((a, b) => collator.compare(a.title, b.title));
+  } else if (sort === "recent") list.sort((a, b) => b.created - a.created);
+  else if (sort === "popular") list.sort((a, b) => b.votes.length - a.votes.length);
+  return list;
+}
 
 // Only called on the elected GM. Identity and time come from Foundry, never the request.
 // `hosts` lists the origins of the world's own file storage, as the GM's client knows them.
@@ -246,9 +264,9 @@ export function change(
   switch (action.op) {
     case "create": {
       create(action.kind, action.data);
-      // GMs may write an entry in someone else's name. Anyone else's choice is ignored.
+      // Only journal managers may assign a different author.
       const author = action.data.author;
-      if (user.isGM && author && author !== user.id) {
+      if (mayManage(user) && author && author !== user.id) {
         requireThat(mayAuthor(users.find((u) => u.id === author), action.kind));
         entries[0].author = author;
       }
@@ -256,7 +274,7 @@ export function change(
     }
     case "starter":
       requireThat(
-        user.isGM && !entries.some((x) => x.kind === "achievement"),
+        mayManage(user) && !entries.some((x) => x.kind === "achievement"),
         "forbidden",
       );
       requireThat(Array.isArray(action.data) && action.data.length === 9);
@@ -289,6 +307,29 @@ export function change(
       }
       break;
     }
+    case "reorder": {
+      requireThat(mayManage(user), "forbidden");
+      const target = entries.find((x) => x.id === action.target);
+      requireThat(e && target, "missing");
+      requireThat(e !== target && e.kind === target.kind);
+      if (e.kind === "pantheon") requireThat((e.folder || "") === (target.folder || ""));
+      const { sort = "manual", locale = "en" } = action;
+      requireThat(
+        ["manual", "recent", "title"].includes(sort) ||
+          (sort === "popular" && e.kind === "theory"),
+      );
+      requireThat(typeof locale === "string" && locale.length <= 64);
+      // Start from the displayed sort, then move just this card to the target's
+      // position. Hidden cards retain their relative order and folder membership.
+      const list = sortEntries(entries.filter((x) => x.kind === e.kind), sort, locale);
+      const position = list.indexOf(target);
+      list.splice(list.indexOf(e), 1);
+      list.splice(position, 0, e);
+      let index = 0;
+      for (let i = 0; i < entries.length; i++)
+        if (entries[i].kind === e.kind) entries[i] = list[index++];
+      break;
+    }
     case "move":
       requireThat(
         Array.isArray(action.ids) &&
@@ -307,10 +348,11 @@ export function change(
       if (["edit", "delete"].includes(action.op)) {
         requireThat(mayEdit(user, e), "forbidden");
         requireThat(e.revision === action.revision, "stale");
-        requireThat(user.isGM || !e.awards?.length, "forbidden");
         if (action.op === "delete") entries.splice(entries.indexOf(e), 1);
         else {
-          Object.assign(e, details(action.data, e.kind, user, e, hosts));
+          const updated = details(action.data, e.kind, user, e, hosts);
+          if (!updated.thumbnail) delete e.thumbnail;
+          Object.assign(e, updated);
           // The retired "deities" text leaves the entry only once the notes carry it.
           const legacy = typeof e.deities === "string" ? e.deities.trim() : "";
           if ("deities" in e && (!legacy || String(e.notes).includes(legacy)))
@@ -318,14 +360,14 @@ export function change(
           if (action.data && "folder" in action.data)
             e.folder = folderFor(e.kind, action.data.folder);
           const author = action.data?.author;
-          if (user.isGM && author && author !== e.author) {
+          if (mayManage(user) && author && author !== e.author) {
             requireThat(mayAuthor(users.find((u) => u.id === author), e.kind));
             e.author = author;
           }
           e.revision++;
         }
       } else if (["award", "revoke"].includes(action.op)) {
-        requireThat(user.isGM && e.kind === "achievement", "forbidden");
+        requireThat(mayManage(user) && e.kind === "achievement", "forbidden");
         requireThat(
           Array.isArray(action.players) &&
             action.players.length > 0 &&
@@ -361,7 +403,7 @@ export function change(
           case "removeComment": {
             const comment = e.comments.find((c) => c.id === action.comment);
             requireThat(
-              comment && (user.isGM || user.id === comment.author),
+              comment && (mayManage(user) || user.id === comment.author),
               "forbidden",
             );
             e.comments.splice(e.comments.indexOf(comment), 1);
@@ -369,14 +411,14 @@ export function change(
           }
           case "status":
             requireThat(
-              user.isGM && states.includes(action.status),
+              mayManage(user) && states.includes(action.status),
               "forbidden",
             );
             e.status = action.status;
             break;
           case "heat":
             requireThat(
-              user.isGM && (action.heat === "" || heats.includes(action.heat)),
+              mayManage(user) && (action.heat === "" || heats.includes(action.heat)),
               "forbidden",
             );
             e.heat = action.heat;

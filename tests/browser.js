@@ -247,6 +247,17 @@ async function shell() {
   assert.equal(await act(player, "export").count(), 0);
   await closePanel(player);
   await noOverflow(player, "1440 empty");
+  await trusted.bringToFront();
+  await expectCount(act(trusted, "starter"), 1);
+  await openPanel(trusted, act(trusted, "settings"));
+  const download = trusted.waitForEvent("download");
+  await act(trusted, "export").click();
+  const backup = await download;
+  assert.equal(backup.suggestedFilename(), ID + ".json");
+  assert.deepEqual(JSON.parse(fs.readFileSync(await backup.path(), "utf8")), {
+    entries: [], folders: [],
+  });
+  await closePanel(trusted);
   step("shell: rail, kinds, permissions");
 }
 
@@ -302,16 +313,28 @@ async function achievements() {
   for (const p of [gm, trusted, player])
     await expectText(medal(p, "Dragonheart").locator(".tally"), "1/3");
 
-  // Faces are plain pictures for everyone but the GM, and clicking them does nothing.
-  for (const p of [trusted, player]) {
-    assert.equal(await p.locator(".medal button.face").count(), 0);
-    assert.equal(await act(p, "toggle").count(), 0);
-  }
-  await medal(trusted, "First Blood")
-    .locator('.face[aria-label^="Aldric"]')
-    .click();
-  assert.ok(await trusted.locator("#panel").isHidden());
-  assert.equal((await stored("achievement", "First Blood")).awards.length, 0);
+  // Trusted players can grant and revoke on another author's medal.
+  assert.equal(await act(player, "toggle").count(), 0);
+  assert.equal(await medal(player, "First Blood").getAttribute("draggable"), null);
+  await trusted.bringToFront();
+  const button = medal(trusted, "First Blood").locator('button.face[data-user="player"]');
+  await button.click();
+  await eventually(async () =>
+    assert.equal((await stored("achievement", "First Blood")).awards[0]?.by, "trusted"),
+  );
+  await openPanel(trusted, medal(trusted, "First Blood").locator(".hit"));
+  await expectCount(trusted.locator('#panel [data-act="edit"]'), 1);
+  await trusted.locator('#panel button.face[data-user="player"]').click();
+  await eventually(async () =>
+    assert.equal((await stored("achievement", "First Blood")).awards.length, 0),
+  );
+  await closePanel(trusted);
+  const titles = await texts(trusted.locator(".medal h2"));
+  await medal(trusted, titles[0]).dragTo(medal(trusted, titles[1]));
+  await expectTexts(player.locator(".medal h2"), [titles[1], titles[0], ...titles.slice(2)]);
+  await gm.bringToFront();
+  await medal(gm, titles[0]).dragTo(medal(gm, titles[1]));
+  await expectTexts(trusted.locator(".medal h2"), titles);
 
   // Progress by player and in the index.
   await expectText(
@@ -996,7 +1019,7 @@ async function theories() {
     await comment(trusted, "I heard it too.")
       .locator('[data-act="removeComment"]')
       .count(),
-    0,
+    1,
   );
   await trusted.locator("#comment").fill("Twice, at midnight.");
   await trusted.locator("#panel form.reply button[type=submit]").click();
@@ -1016,6 +1039,12 @@ async function theories() {
   await expectCount(comment(trusted, "I heard it too."), 0);
   await expectText(trusted.locator("#panel .discussion h3 .count"), "1");
 
+  // Trusted players can set Brainrot, immediately after Cold.
+  await trusted.bringToFront();
+  await expectTexts(trusted.locator('#panel [data-act="heat"] span').last(), ["Brainrot"]);
+  await trusted.locator('[data-act="heat"][data-id="cold"] + [data-id="brainrot"]').click();
+  await expectText(player.locator("#panel .heat-note.brainrot b"), "Brainrot");
+  await expectText(card(player, T).locator(".tag.heat.brainrot"), "Brainrot");
   // The GM's call: verdict and hot or cold.
   assert.equal(await player.locator("#panel .judge").count(), 0);
   assert.equal(
@@ -1026,7 +1055,7 @@ async function theories() {
   await gm.bringToFront();
   await gm.locator("#panel .judge").waitFor();
   await expectAttr(act(gm, "verdict", "open"), "aria-pressed", "true");
-  await expectAttr(act(gm, "heat", ""), "aria-pressed", "true");
+  await expectAttr(act(gm, "heat", "brainrot"), "aria-pressed", "true");
   await act(gm, "verdict", "confirmed").click();
   await expectAttr(act(gm, "verdict", "confirmed"), "aria-pressed", "true");
   await act(gm, "heat", "hot").click();
@@ -1046,12 +1075,12 @@ async function theories() {
   await closePanel(trusted);
   await closePanel(gm);
 
-  // Filter by heat: click for Hot, keyboard (End) for Cold.
+  // Filter by heat: click for Hot, keyboard (End) for Brainrot.
   const filter = menuOf(player, "#filter");
   await choose(filter, "hot");
   await expectTexts(player.locator("#list article h2"), [T]);
   await chooseByKeys(player, filter, ["End"]);
-  assert.equal(await player.locator("#filter").inputValue(), "cold");
+  assert.equal(await player.locator("#filter").inputValue(), "brainrot");
   await expectText(player.locator("#list .empty h2"), "No matches");
   await act(player, "reset").click();
   await expectCount(player.locator("#list article"), 2);
@@ -1122,7 +1151,7 @@ async function lore() {
   step("lore: prelude toolbar, preview, links");
 }
 
-// Preludes: the author and GMs change them; everyone else reads them and is told who may.
+// Preludes: the author and journal managers change them; everyone else reads them and is told who may.
 async function authorship() {
   const { gm, trusted, player } = pages;
   const controls = (p) =>
@@ -1144,7 +1173,7 @@ async function authorship() {
     assert.equal(await card(p, title).getAttribute("draggable"), null);
   }
 
-  // A player writes one: they may change it, another player only reads it.
+  // A player writes one: they and a trusted player can both change it.
   await player.bringToFront();
   await go(player, "prelude");
   await newEntry(player, "Letters home", { body: "Dear mother, the sea is grey." });
@@ -1155,7 +1184,7 @@ async function authorship() {
   await trusted.bringToFront();
   await go(trusted, "prelude");
   await card(trusted, "Letters home").waitFor();
-  await readOnly(trusted, "Letters home", "Read-only · only Aldric and the GM can edit");
+  await mayChange(trusted, "Letters home");
 
   // The GM may change anyone's and hands it to Mira; the page the player has open follows.
   await player.bringToFront();
@@ -1168,7 +1197,7 @@ async function authorship() {
   await expectText(authorMenu(gm).locator(".menu-value"), "Aldric");
   await expectText(
     gm.locator("#panel .pick-author .hint"),
-    "Only the author and the GM can edit this entry.",
+    "The author, trusted players and GMs can edit this entry.",
   );
   // Only accounts that may write preludes are offered.
   await expectTexts(authorMenu(gm).locator("[role=option]"), [
@@ -1180,20 +1209,20 @@ async function authorship() {
   await choose(authorMenu(gm), "trusted");
   await save(gm);
   assert.equal((await stored("prelude", "Letters home")).author, "trusted");
-  await expectText(note(player), "Read-only · only Mira and the GM can edit");
+  await expectText(note(player), "Read-only · Mira, trusted players and GMs can edit");
   await expectCount(controls(player), 0);
   await closePanel(player);
-  await readOnly(player, "Letters home", "Read-only · only Mira and the GM can edit");
+  await readOnly(player, "Letters home", "Read-only · Mira, trusted players and GMs can edit");
   await trusted.bringToFront();
   await mayChange(trusted, "Letters home");
   await open(trusted, "Letters home");
   await openPanel(trusted, trusted.locator('#panel [data-act="edit"]'));
-  assert.equal(await trusted.locator("#panel .pick-author").count(), 0);
+  assert.equal(await trusted.locator("#panel .pick-author").count(), 1);
   await trusted.locator('#panel [name="title"]').fill("Letters from Mira");
   await save(trusted);
   await card(gm, "Letters from Mira").waitFor();
 
-  // A new prelude is the GM's unless they choose an author; theirs only GMs change.
+  // A new prelude is the GM's unless they choose an author.
   await gm.bringToFront();
   await newEntry(gm, "Court of Ash", { body: "The throne was cold." });
   await expectText(authorMenu(gm).locator(".menu-value"), "Game Master");
@@ -1205,13 +1234,13 @@ async function authorship() {
   assert.equal((await stored("prelude", "The smith's son")).author, "player");
   await player.bringToFront();
   await card(player, "Court of Ash").waitFor();
-  await readOnly(player, "Court of Ash", "Read-only · only the GM can edit");
+  await readOnly(player, "Court of Ash", "Read-only · trusted players and GMs can edit");
   await mayChange(player, "The smith's son");
   await trusted.bringToFront();
   await card(trusted, "The smith's son").waitFor();
-  await readOnly(trusted, "The smith's son", "Read-only · only Aldric and the GM can edit");
+  await mayChange(trusted, "The smith's son");
 
-  // An author whose account is gone: only GMs, who keep it or hand it on.
+  // Managers can retain or replace a former author.
   await gm.evaluate(async (id) => {
     const key = "entries-prelude";
     const entries = window.snapshot()[key].entries.map((e) =>
@@ -1219,7 +1248,7 @@ async function authorship() {
     );
     await game.settings.set(id, key, { entries });
   }, ID);
-  await readOnly(trusted, "The smith's son", "Read-only · only the GM can edit");
+  await mayChange(trusted, "The smith's son");
   await gm.bringToFront();
   await open(gm, "The smith's son");
   await openPanel(gm, gm.locator('#panel [data-act="edit"]'));
@@ -1233,7 +1262,7 @@ async function authorship() {
   assert.equal((await stored("prelude", "The smith's son")).author, "player");
   await player.bringToFront();
   await mayChange(player, "The smith's son");
-  step("authorship: preludes are changed by their author and GMs, read by everyone");
+  step("authorship: preludes are changed by their author and journal managers, read by everyone");
 }
 
 async function images() {
@@ -1317,7 +1346,16 @@ async function images() {
     "https://images.example.test/corvina.webp",
   );
   await gm.locator('#panel [data-act="image"]').click();
-  await gm.locator("#file").setInputFiles(PICTURE);
+  // A source larger than the card gets a separate WebP thumbnail.
+  const portrait = await gm.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 900;
+    canvas.height = 1200;
+    return canvas.toDataURL().split(",")[1];
+  });
+  await gm.locator("#file").setInputFiles({
+    name: "portrait.png", mimeType: "image/png", buffer: Buffer.from(portrait, "base64"),
+  });
   await gm.locator("#cropper .crop-sheet").waitFor();
   assert.ok(
     await gm.locator("#picker").isVisible(),
@@ -1336,7 +1374,7 @@ async function images() {
   await gm.locator("#picker").waitFor({ state: "hidden" });
   const path = await gm.locator('#panel [name="image"]').inputValue();
   assert.match(path, STORED);
-  assert.equal(await uploads(), 1);
+  assert.equal(await uploads(), 2);
   await gm.locator("#panel .crop-open").waitFor();
   // Cancelling a crop uploads nothing and keeps the picture.
   await gm.locator('#panel [data-act="image"]').click();
@@ -1348,12 +1386,19 @@ async function images() {
     await gm.locator("#picker .sheet").isVisible(),
     "cancel returns to the picker",
   );
-  assert.equal(await uploads(), 1);
+  assert.equal(await uploads(), 2);
   await gm.keyboard.press("Escape");
   await gm.locator("#picker").waitFor({ state: "hidden" });
   assert.equal(await gm.locator('#panel [name="image"]').inputValue(), path);
   await save(gm);
-  assert.equal((await stored("npc", "Lady Corvina")).image, path);
+  const corvina = await stored("npc", "Lady Corvina");
+  assert.equal(corvina.image, path);
+  assert.match(corvina.thumbnail, STORED);
+  assert.notEqual(corvina.thumbnail, path);
+  assert.deepEqual(await gm.evaluate(async () => {
+    const img = await createImageBitmap(window.uploaded);
+    return [window.uploaded.type, img.width, img.height];
+  }), ["image/webp", 288, 384]);
   // A place crops wide.
   await go(gm, "place");
   await newEntry(gm, "The Drowned Abbey");
@@ -1370,7 +1415,7 @@ async function images() {
   await gm.keyboard.press("Escape");
   await gm.locator("#picker").waitFor({ state: "hidden" });
   await closePanel(gm);
-  assert.equal(await uploads(), 1);
+  assert.equal(await uploads(), 2);
   // An achievement crops to a square, previewed in its square seal.
   await go(gm, "achievement");
   await newEntry(gm, "Stormcaller", { subtitle: "Survive the tempest." });
@@ -1399,6 +1444,7 @@ async function images() {
     ctx.drawImage(bitmap, 0, 0);
     return [bitmap.width, bitmap.height, ctx.getImageData(0, 0, 1, 1).data[3]];
   });
+  assert.equal(w, 160, "the WebP seal thumbnail is small");
   assert.equal(w, h, "the stored achievement picture is square");
   assert.equal(corner, 255, "the corner is opaque");
   await gm.locator("#panel #current .seal").waitFor();
@@ -1681,6 +1727,7 @@ async function storage(set, onHost) {
   assert.match(fromPlayer, UPLOADED);
   await save(player);
   assert.equal((await stored("npc", `Wren (${label})`, set)).image, fromPlayer);
+  assert.match((await stored("npc", `Wren (${label})`, set)).thumbnail, UPLOADED);
   if (onHost)
     assert.deepEqual((await world(set)).hosts.hosts, ["https://media.hosted.test"]);
   // A web address typed by a player must still be the world's own storage.
@@ -1720,7 +1767,7 @@ async function storage(set, onHost) {
   await save(gm);
   assert.equal((await stored("npc", `Corvin (${label})`, set)).image, LIBRARY);
   await expectCount(card(gm, `Corvin (${label})`).locator(".frame img"), 1);
-  assert.ok(await loaded(card(gm, `Corvin (${label})`).locator(".frame img")));
+  await eventually(async () => assert.ok(await loaded(card(gm, `Corvin (${label})`).locator(".frame img"))));
 
   // When the storage refuses, the user sees what failed and why; the console has the details.
   await newEntry(gm, `Seraphine (${label})`);
@@ -1752,6 +1799,48 @@ async function storage(set, onHost) {
     assert.ok(!calls.some((c) => c.startsWith("base-class")), calls.join("\n"));
   }
   step(`storage (${label}): portraits, upload, crop, Foundry files, failures`);
+}
+
+async function largeGallery() {
+  const { gm, trusted, player } = pages;
+  const art = "modules/" + ID + "/" + PICTURE;
+  const entries = Array.from({ length: 180 }, (_, i) => ({
+    id: "art" + i, title: "Portrait " + i, kind: "npc", author: "gm",
+    relation: "neutral", revision: 1, created: 100 + i, image: art + "?original=" + i,
+    ...(i === 0 ? { thumbnail: art + "?small" } : {}),
+    ...(i === 1 ? { thumbnail: "worlds/test/missing.webp" } : {}),
+  }));
+  const requested = new Set();
+  trusted.on("request", (request) => requested.add(request.url().split("?").at(-1)));
+  await gm.evaluate(([id, entries]) => game.settings.set(id, "entries-npc", { entries }), [ID, entries]);
+  await trusted.bringToFront();
+  await go(trusted, "npc");
+  await expectCount(trusted.locator("#list article"), entries.length);
+  const cover = (i) => card(trusted, entries[i].title).locator(".cover img");
+  await expectAttr(cover(0), "src", "/" + art + "?small");
+  await expectAttr(cover(1), "src", "/" + art + "?original=1");
+  await eventually(async () => {
+    const [src, width, height] = await cover(2).evaluate((el) => [el.src, el.naturalWidth, el.naturalHeight]);
+    assert.match(src, /^blob:/);
+    assert.equal(Math.max(width, height), 384);
+  });
+  assert.ok(!requested.has("original=0"), "a saved thumbnail avoids fetching its original");
+  assert.ok(!requested.has("original=179"), "off-screen originals stay unloaded");
+  await open(trusted, "Portrait 0");
+  await expectAttr(trusted.locator("#panel .portrait img"), "src", "/" + art + "?original=0");
+  await closePanel(trusted);
+  await card(trusted, "Portrait 2").dragTo(card(trusted, "Portrait 0"));
+  await expectText(menuOf(trusted, "#sort").locator(".menu-value"), "Manual order");
+  await expectText(trusted.locator("#list article h2").first(), "Portrait 2");
+  await choose(menuOf(trusted, "#sort"), "title");
+  await expectText(trusted.locator("#list article h2").first(), "Portrait 0");
+  await choose(menuOf(trusted, "#sort"), "manual");
+  await expectText(trusted.locator("#list article h2").first(), "Portrait 2");
+  await player.bringToFront();
+  await go(player, "npc");
+  await expectText(player.locator("#list article h2").first(), "Portrait 2");
+  await expectText(menuOf(player, "#sort").locator(".menu-value"), "Ordem manual");
+  step("180 portraits: lazy WebP thumbnails, fallback, originals and shared manual order");
 }
 
 // ---------- run ----------
@@ -1798,6 +1887,7 @@ try {
   await offline();
   await readingPrefs();
   await layout();
+  await largeGallery();
   // The same journal on a host that keeps files in its own storage.
   const hosted = {};
   const hostedContext = await browser.newContext({ viewport });

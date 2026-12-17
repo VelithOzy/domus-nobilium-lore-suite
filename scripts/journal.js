@@ -2,6 +2,8 @@ import {
   ID,
   fields,
   filed,
+  mayManage,
+  sortEntries,
   mayCreate,
   mayEdit,
   mayAuthor,
@@ -37,6 +39,7 @@ import {
   tags,
   domainsOf,
 } from "./render.js";
+import { Thumbnails, cardSize } from "./thumbnails.js";
 import { cropButton, openCropper } from "./cropper.js";
 
 const norm = (v) =>
@@ -59,6 +62,7 @@ export class Journal {
     this.tk = (key, kind = this.kind) => this.t(key + ":" + kind) || this.t(key);
     this.kind = "achievement";
     this.trail = [];
+    this.thumbnails = new Thumbnails();
     this.pendingAwards = new Map();
     this.reset();
     this.saved = new Set(this.read("bookmarks"));
@@ -72,6 +76,11 @@ export class Journal {
       (event) => {
         const img = event.target;
         if (img.tagName !== "IMG") return;
+        if (img.dataset.original) {
+          img.src = img.dataset.original;
+          delete img.dataset.original;
+          return;
+        }
         // Achievements fall back to the trophy; portraits to the monogram underneath.
         if (img.closest(".seal")) img.insertAdjacentHTML("afterend", icon("trophy"));
         img.remove();
@@ -132,7 +141,8 @@ export class Journal {
     this.win.addEventListener("change", (event) => {
       const { id, value, files } = event.target;
       if (["filter", "sort"].includes(id)) {
-        this[id] = value;
+        if (id === "sort") this.chosenSort = value;
+        else this.filter = value;
         this.draw();
         this.$("#" + id)?.parentElement.querySelector(".menu-button").focus({ preventScroll: true });
       }
@@ -207,35 +217,54 @@ export class Journal {
         this.$("#search").focus();
       }
     });
-    // Cards can be dragged onto a folder in the index.
+    // Dropping on a folder files the entry. Dropping on a sibling sets its position.
     this.win.addEventListener("dragstart", (event) => {
       const card = event.target.closest?.("[data-drag]");
-      if (!card) return;
-      this.dragging = card.dataset.drag;
+      if (!card || this.busy) return;
+      this.dragging = card;
       event.dataTransfer.setData("text/plain", card.querySelector("h2")?.textContent ?? "");
       event.dataTransfer.effectAllowed = "move";
       this.$("#page").classList.add("dragging");
     });
     this.win.addEventListener("dragend", () => this.endDrag());
     this.win.addEventListener("dragover", (event) => {
-      const target = this.dragging && event.target.closest?.("[data-drop]");
+      const target = this.dropTarget(event);
+      if (this.over !== target) {
+        this.over?.classList.remove("over", "after");
+        this.over = target;
+        if (target) {
+          target.classList.add("over");
+          target.classList.toggle("after", Boolean(
+            this.dragging.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING,
+          ));
+        }
+      }
       if (!target) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = "move";
-      this.root.querySelectorAll(".over").forEach((n) => n !== target && n.classList.remove("over"));
-      target.classList.add("over");
     });
     this.win.addEventListener("dragleave", (event) => {
-      if (!event.relatedTarget || !event.currentTarget.contains(event.relatedTarget))
-        this.root.querySelectorAll(".over").forEach((n) => n.classList.remove("over"));
+      if (!this.over?.contains(event.relatedTarget)) {
+        this.over?.classList.remove("over", "after");
+        this.over = null;
+      }
     });
     this.win.addEventListener("drop", (event) => {
-      const id = this.dragging;
-      const target = id && event.target.closest?.("[data-drop]");
+      const target = this.dropTarget(event);
+      const id = this.dragging?.dataset.drag;
       this.endDrag();
       if (!target) return;
       event.preventDefault();
-      this.run(() => this.save({ op: "move", ids: [id], folder: target.dataset.drop }));
+      if (target.hasAttribute("data-drop"))
+        return this.run(() => this.save({ op: "move", ids: [id], folder: target.dataset.drop }));
+      this.run(async () => {
+        this.saving = true;
+        await api.send({
+          op: "reorder", id, target: target.dataset.drag, sort: this.sort, locale: api.locale(),
+        });
+        this.chosenSort = "manual";
+        this.refresh();
+      });
     });
     // Foundry listens on the window. Shadow DOM retargets input events to the host.
     window.addEventListener(
@@ -315,10 +344,19 @@ export class Journal {
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }
+  dropTarget(event) {
+    if (!this.dragging?.isConnected) return null;
+    const target = event.target.closest?.("[data-drop], [data-drag]");
+    if (target?.hasAttribute("data-drop")) return target;
+    if (target && target !== this.dragging && target.parentElement === this.dragging.parentElement
+      && mayManage(this.api.user)) return target;
+    return null;
+  }
   endDrag() {
     this.dragging = null;
     this.$("#page").classList.remove("dragging");
-    this.root.querySelectorAll(".over").forEach((n) => n.classList.remove("over"));
+    this.over?.classList.remove("over", "after");
+    this.over = null;
   }
   typing() {
     return this.root.activeElement?.matches("input,textarea,select");
@@ -343,9 +381,14 @@ export class Journal {
       filter: "all",
       folder: "all",
       person: this.api.user.isGM ? "party" : this.api.user.id,
-      sort: this.kind === "theory" ? "popular" : "title",
+      chosenSort: null,
       favorites: false,
     });
+  }
+  get sort() {
+    return this.chosenSort ?? (this.api.manual(this.kind)
+      ? "manual"
+      : this.kind === "theory" ? "popular" : "title");
   }
   get players() {
     return this.api
@@ -357,23 +400,22 @@ export class Journal {
     return this.api.users().find((u) => u.id === id)?.name ?? this.t("unknown");
   }
   date(at) {
-    return new Date(at).toLocaleDateString(this.api.locale(), {
-      dateStyle: "medium",
-    });
+    const locale = this.api.locale();
+    if (this.dateLocale !== locale) {
+      this.dateLocale = locale;
+      this.dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
+    }
+    return this.dateFormat.format(new Date(at));
   }
   entry(id) {
     return this.api.entries().find((e) => e.id === id);
   }
   folders(kind = this.kind) {
+    const collator = new Intl.Collator(this.api.locale(), { numeric: true, sensitivity: "base" });
     return this.api
       .folders()
       .filter((f) => f.kind === kind)
-      .sort((a, b) =>
-        a.name.localeCompare(b.name, this.api.locale(), {
-          numeric: true,
-          sensitivity: "base",
-        }),
-      );
+      .sort((a, b) => collator.compare(a.name, b.name));
   }
   folderOf(e) {
     return e.folder && this.api.folders().some((f) => f.id === e.folder)
@@ -444,7 +486,8 @@ export class Journal {
   refresh() {
     this.applyReading();
     const seen = new Set(this.read("seen"));
-    for (const e of this.api.entries()) {
+    const entries = this.api.entries();
+    for (const e of entries) {
       if (e.kind !== "achievement") continue;
       const mine = e.awards.some((a) => a.user === this.api.user.id);
       // A revoked achievement notifies again if it is granted later.
@@ -455,7 +498,7 @@ export class Journal {
     }
     this.store("seen", [...seen]);
     if (!this.win.open) return;
-    this.draw();
+    this.draw(entries);
     if (this.mode === "detail" && !this.busy) {
       const e = this.entry(this.active);
       if (e) this.detail(e);
@@ -520,39 +563,47 @@ export class Journal {
   }
 
   // Layout: an index of every kind on the left, the selected kind on the right.
-  draw() {
+  draw(entries = this.api.entries()) {
     const { kind, t, api } = this;
+    if (this.dragging) this.endDrag();
     const page = this.$("#page");
     const y = page.scrollTop;
     const focused = this.root.activeElement?.id === "search";
     const folder = this.api.folders().find((f) => f.id === this.folder);
-    const count = api.entries().filter((e) => e.kind === kind).length;
+    const all = entries.filter((e) => e.kind === kind);
+    const count = all.length;
     page.innerHTML = `<div class="shell">
-  <aside class="rail">${this.rail()}</aside>
+  <aside class="rail">${this.rail(entries, all)}</aside>
   <main>
    <header class="top">
     <div class="heading">
      ${kind === "achievement" ? "" : `<p class="eyebrow">${esc(t(sectionOf(kind)))}${folder ? ` <span aria-hidden="true">/</span> ${esc(t(plural(kind)))}` : ""}</p>`}
      <div class="title-row"><h1>${esc(folder ? folder.name : t(plural(kind)))}</h1><span class="count">${count && !folder ? count : ""}</span>
       ${folder && mayFolder(api.user, folder) ? btn("renameFolder", this.tk("renameFolder"), "pencil", "ghost small", folder.id) + btn("removeFolder", this.tk("removeFolder"), "trash-2", "ghost small danger", folder.id) : ""}</div>
-     <p class="lede">${esc(t("about" + kind + (api.user.isGM && kind === "achievement" ? "GM" : "")))}</p>
+     <p class="lede">${esc(t("about" + kind + (mayManage(api.user) && kind === "achievement" ? "GM" : "")))}</p>
     </div>
     <div class="row end top-actions">
      ${btn("settings", t("settings"), "settings", "square")}${btn("close", t("close"), "x", "square")}
     </div>
    </header>
    ${api.online() ? "" : `<p class="notice" role="status">${icon("triangle-alert")} ${esc(t("offline"))}</p>`}
-   ${kind === "achievement" ? this.roster() : ""}
+   ${kind === "achievement" ? this.roster(all) : ""}
    ${this.toolbar()}
    <div id="list"></div>
   </main></div>`;
-    this.list();
+    this.list(all);
     page.scrollTop = y;
     if (focused) this.$("#search").focus({ preventScroll: true });
   }
-  rail() {
-    const { t, kind, api } = this;
-    const entries = api.entries();
+  rail(entries, current) {
+    const { t, kind } = this;
+    const folders = filed.includes(kind) ? this.folders() : [];
+    const counts = new Map(folders.map((f) => [f.id, 0]));
+    for (const e of current) {
+      const key = counts.has(e.folder) ? e.folder : "";
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const tree = (style) => this.tree(style, folders, counts, current.length);
     const item = (k) => {
       const all = entries.filter((e) => e.kind === k);
       const n =
@@ -560,35 +611,31 @@ export class Journal {
           ? `${all.filter((e) => this.earned(e)).length}/${all.length}`
           : all.length;
       // Each filed kind owns its folders: they open as a branch under that kind.
-      const tree = k === kind && filed.includes(k);
-      const state = k !== kind ? "" : !tree || this.folder === "all" ? "selected" : "parent";
-      return `<button type="button" class="kind ${state}" data-act="kind" data-id="${k}" ${k === kind ? 'aria-current="page"' : ""}>${icon(glyphs[k])}<span>${esc(t(plural(k)))}</span><small>${n || ""}</small></button>${tree ? this.tree("branch") : ""}`;
+      const branch = k === kind && filed.includes(k);
+      const state = k !== kind ? "" : !branch || this.folder === "all" ? "selected" : "parent";
+      return `<button type="button" class="kind ${state}" data-act="kind" data-id="${k}" ${k === kind ? 'aria-current="page"' : ""}>${icon(glyphs[k])}<span>${esc(t(plural(k)))}</span><small>${n || ""}</small></button>${branch ? tree("branch") : ""}`;
     };
     const group = (s) =>
       `<p class="group" aria-hidden="true">${esc(t(s))}</p>${sections[s].map(item).join("")}`;
     return `<div class="crest">${icon("crown")}<span>Domus Nobilium</span></div>
   <nav aria-label="${esc(t("index"))}">${item("achievement")}${group("entities")}${group("lore")}</nav>
-  ${filed.includes(kind) ? this.tree("strip") : ""}`;
+  ${filed.includes(kind) ? tree("strip") : ""}`;
   }
   // Folders of the selected kind: a branch in the index, or a chip row on narrow screens.
-  tree(style) {
+  tree(style, folders, counts, total) {
     const { t, kind, api } = this;
-    const folders = this.folders();
-    const ofKind = api.entries().filter((e) => e.kind === kind);
-    const unfiled = ofKind.filter((e) => !this.folderOf(e)).length;
     const name = this.tk("foldersOf").replace("{kind}", t(plural(kind)));
     const row = (id, label, glyph, n, drop) =>
       `<button type="button" class="folder ${this.folder === id ? "selected" : ""}" data-act="folder" data-id="${esc(id)}" ${this.folder === id ? 'aria-current="true"' : ""} ${drop === undefined ? "" : `data-drop="${esc(drop)}"`}>${icon(glyph)}<span>${esc(label)}</span><small>${n || ""}</small></button>`;
     return `<div class="tree ${style}" role="group" aria-label="${esc(name)}">
-   ${style === "strip" ? `<p class="group" aria-hidden="true">${esc(name)}</p>${row("all", t("everything"), "library", ofKind.length)}` : ""}
-   ${folders.map((f) => row(f.id, f.name, this.folder === f.id ? "folder-open" : "folder", ofKind.filter((e) => this.folderOf(e) === f.id).length, f.id)).join("")}
-   ${folders.length ? row("none", this.tk("unfiled"), "folder", unfiled, "") : ""}
+   ${style === "strip" ? `<p class="group" aria-hidden="true">${esc(name)}</p>${row("all", t("everything"), "library", total)}` : ""}
+   ${folders.map((f) => row(f.id, f.name, this.folder === f.id ? "folder-open" : "folder", counts.get(f.id), f.id)).join("")}
+   ${folders.length ? row("none", this.tk("unfiled"), "folder", counts.get(""), "") : ""}
    ${mayCreate(api.user, kind) ? `<button type="button" class="folder add" data-act="newFolder" data-id="">${icon("folder-plus")}<span>${esc(this.tk("newFolder"))}</span></button>` : ""}
   </div>`;
   }
-  roster() {
+  roster(all) {
     const { t } = this;
-    const all = this.api.entries().filter((e) => e.kind === "achievement");
     const who = (id, label, avatar) => {
       const n = all.filter((e) => this.earned(e, id)).length;
       const pct = Math.round((n * 100) / (all.length || 1));
@@ -628,7 +675,7 @@ export class Journal {
             label: t("sort"),
             glyph: "arrow-up-down",
             value: this.sort,
-            items: (kind === "theory" ? ["popular", "recent", "title"] : ["title", "recent"]).map((k) => ({
+            items: (kind === "theory" ? ["popular", "recent", "title", "manual"] : ["title", "recent", "manual"]).map((k) => ({
               value: k,
               label: t(k === "title" ? "alpha" : k),
             })),
@@ -641,14 +688,14 @@ export class Journal {
    ${mayCreate(api.user, kind) ? btn("new", t("new" + kind), "plus", "primary") : ""}
   </div>`;
   }
-  list() {
-    const { kind, api, t, filter } = this;
-    const all = api.entries().filter((e) => e.kind === kind);
+  list(all = this.api.entries().filter((e) => e.kind === this.kind)) {
+    const { kind, api, filter } = this;
+    const folderIds = this.folder === "all" ? null : new Set(api.folders().map((f) => f.id));
     const q = norm(this.query.trim());
     const shown = all.filter((e) => {
-      if (filed.includes(kind) && this.folder !== "all") {
+      if (folderIds) {
         const want = this.folder === "none" ? "" : this.folder;
-        if (this.folderOf(e) !== want) return false;
+        if ((folderIds.has(e.folder) ? e.folder : "") !== want) return false;
       }
       if (this.favorites && !this.saved.has(e.id)) return false;
       if (
@@ -665,12 +712,7 @@ export class Journal {
         return heats.includes(filter) ? (e.heat ?? "") === filter : e.status === filter;
       return true;
     });
-    const collate = (a, b) =>
-      a.title.localeCompare(b.title, api.locale(), { numeric: true, sensitivity: "base" });
-    if (this.sort === "title" && kind !== "achievement") shown.sort(collate);
-    if (this.sort === "recent") shown.sort((a, b) => b.created - a.created);
-    if (kind === "theory" && this.sort === "popular")
-      shown.sort((a, b) => b.votes.length - a.votes.length);
+    sortEntries(shown, this.sort, api.locale());
     const list = this.$("#list");
     list.className =
       "list " +
@@ -684,20 +726,24 @@ export class Journal {
     // Across all gods and entities, each pantheon gathers its own; those in none come last.
     const grouped = kind === "pantheon" && this.folder === "all" && shown.length && this.folders().length;
     if (grouped) list.className = "list pantheons";
+    const players = kind === "achievement" ? this.players : null;
     list.innerHTML = !shown.length
       ? this.empty(all)
       : grouped
         ? this.pantheons(shown)
-        : shown.map((e) => this.card(e)).join("");
+        : shown.map((e) => players ? this.medal(e, players) : this.card(e)).join("");
+    this.thumbnails.watch(list);
   }
   pantheons(shown) {
     const groups = [
       ...this.folders().map((f) => ({ id: f.id, name: f.name })),
       { id: "", name: this.tk("unfiled") },
     ];
+    const byFolder = new Map(groups.map((g) => [g.id, []]));
+    for (const e of shown) (byFolder.get(e.folder) ?? byFolder.get("")).push(e);
     return groups
       .map((g) => {
-        const members = shown.filter((e) => this.folderOf(e) === g.id);
+        const members = byFolder.get(g.id);
         return members.length
           ? `<section class="pantheon-group ${g.id ? "" : "unfiled"}" aria-labelledby="pantheon-${esc(g.id || "none")}">
    <header class="pantheon-head"><h2 id="pantheon-${esc(g.id || "none")}">${icon(g.id ? "sun" : "folder")}<span>${esc(g.name)}</span></h2><small>${members.length}</small></header>
@@ -709,7 +755,7 @@ export class Journal {
   }
   empty(all) {
     const { kind, api, t } = this;
-    const starter = !all.length && api.user.isGM && kind === "achievement";
+    const starter = !all.length && mayManage(api.user) && kind === "achievement";
     const can = mayCreate(api.user, kind);
     const filtered = all.length > 0;
     const inFolder = filed.includes(kind) && this.folder !== "all" && !this.query && !this.favorites;
@@ -738,12 +784,11 @@ export class Journal {
   }</div></div>`;
   }
   card(e) {
-    if (e.kind === "achievement") return this.medal(e);
     if (sections.entities.includes(e.kind)) return this.figure(e);
     return e.kind === "theory" ? this.ledger(e) : this.doc(e);
   }
   drag(e) {
-    return filed.includes(e.kind) && mayEdit(this.api.user, e)
+    return mayEdit(this.api.user, e)
       ? `draggable="true" data-drag="${esc(e.id)}"`
       : "";
   }
@@ -760,7 +805,7 @@ export class Journal {
       .join(" · ");
     return `<article class="figure ${e.dead ? "dead" : ""}" ${this.drag(e)}>
    <button type="button" class="hit" data-act="detail" data-id="${esc(e.id)}">
-    ${frame(e.image, e.title, api.route, "cover")}
+    ${frame(e.image, e.title, api.route, "cover", cardSize(e.kind), e.thumbnail)}
     <span class="caption"><h2>${esc(e.title)}</h2>${e.kind === "pantheon" ? this.divine(e) : sub ? `<span class="sub">${esc(sub)}</span>` : ""}</span>
     ${e.kind === "npc" ? `<span class="mood ${e.relation}">${esc(t(e.relation))}</span>` : ""}
     ${e.dead ? `<span class="died" title="${esc(t("dead"))}">${icon("skull")}</span>` : ""}
@@ -792,22 +837,21 @@ export class Journal {
     <span class="copy"><h2>${esc(e.title)}</h2>
     <p>${esc(plain(e.body).slice(0, 280))}</p>
     <span class="meta">${esc(this.name(e.author))} · ${esc(t("minutes").replace("{n}", minutes(e.body)))}</span></span>
-    ${thumb ? `<span class="thumb">${picture(thumb, api.route)}</span>` : ""}
+    ${thumb ? `<span class="thumb">${picture(thumb, api.route, "", 240)}</span>` : ""}
    </button>${this.ribbon(e)}
   </article>`;
   }
-  medal(e) {
+  medal(e, players = this.players) {
     const { t, api } = this;
     const won = this.earned(e);
-    const players = this.players;
-    return `<article class="medal ${won ? "won" : ""}" data-entry="${esc(e.id)}">
+    return `<article class="medal ${won ? "won" : ""}" ${this.drag(e)} data-entry="${esc(e.id)}">
    <button type="button" class="hit" data-act="detail" data-id="${esc(e.id)}">
-    ${seal(e.image, api.route)}
+    ${seal(e.image, api.route, "", cardSize(e.kind), e.thumbnail)}
     <span class="copy"><h2>${esc(e.title)}</h2><p>${esc(e.subtitle)}</p></span>
    </button>${this.ribbon(e)}
    <div class="holders">
-    <div class="faces" role="group" aria-label="${esc(t("holders"))}">${players.map((u) => this.face(u, e, api.user.isGM)).join("") || (api.user.isGM ? `<small>${esc(t("noPlayers"))}</small>` : "")}</div>
-    <span class="tally">${this.tally(e)}</span>
+    <div class="faces" role="group" aria-label="${esc(t("holders"))}">${players.map((u) => this.face(u, e, mayManage(api.user), 96)).join("") || (mayManage(api.user) ? `<small>${esc(t("noPlayers"))}</small>` : "")}</div>
+    <span class="tally">${this.tally(e, players)}</span>
    </div>
   </article>`;
   }
@@ -817,21 +861,20 @@ export class Journal {
       ? this.pendingAwards.get(key)
       : e.awards.some((a) => a.user === user);
   }
-  tally(e) {
-    const players = this.players;
+  tally(e, players = this.players) {
     return players.length
       ? `${players.filter((u) => this.has(e, u.id)).length}/${players.length}`
       : "";
   }
   // A player's character portrait, cropped to a circle. Lit when they hold the achievement.
-  face(u, e, interactive = false) {
+  face(u, e, interactive = false, size = 0) {
     const { t } = this;
     const on = e ? this.has(e, u.id) : true;
     const award = e?.awards.find((a) => a.user === u.id);
     const label = e
       ? `${u.name}: ${t(on ? "hasIt" : "lacksIt")}${on && award ? " · " + this.date(award.at) : ""}${interactive ? " — " + t(on ? "clickRevoke" : "clickGrant") : ""}`
       : u.name;
-    const inner = `<span class="monogram" aria-hidden="true">${esc(initials(u.name))}</span>${picture(this.api.face(u), this.api.route)}<span class="tick" aria-hidden="true">${icon("check")}</span>`;
+    const inner = `<span class="monogram" aria-hidden="true">${esc(initials(u.name))}</span>${picture(this.api.face(u), this.api.route, "", size)}<span class="tick" aria-hidden="true">${icon("check")}</span>`;
     const style = `style="--tint:${this.api.tint(u)}"`;
     return interactive && e
       ? `<button type="button" class="face ${on ? "on" : ""}" data-act="toggle" data-id="${esc(e.id)}" data-user="${esc(u.id)}" aria-pressed="${on}" aria-label="${esc(label)}" title="${esc(label)}" ${style}>${inner}</button>`
@@ -840,7 +883,7 @@ export class Journal {
   async toggleAward(b) {
     const { id, user } = b.dataset;
     const e = this.entry(id);
-    if (!e || !this.api.user.isGM) return;
+    if (!e || !mayManage(this.api.user)) return;
     const key = id + ":" + user;
     const on = this.has(e, user);
     this.pendingAwards.set(key, !on);
@@ -907,19 +950,20 @@ export class Journal {
     const { t, api } = this;
     const kind = e?.kind ?? this.kind;
     this.editKind = kind;
+    this.coverThumb = e?.thumbnail ?? "";
     const folders = filed.includes(kind)
       ? Object.assign(this.folders(kind), {
           selected: ["all", "none"].includes(this.folder) ? "" : this.folder,
         })
       : null;
-    // GMs choose the author, new or existing: they and the author are who may edit it.
-    const authors = api.user.isGM
+    // Journal managers may assign authorship on creation and on edit.
+    const authors = mayManage(api.user)
       ? Object.assign(
           api.users().filter((u) => mayAuthor(u, kind)),
           { selected: e?.author ?? api.user.id },
         )
       : null;
-    // An author whose account is gone stays chosen until the GM picks someone else.
+    // An author whose account is gone stays chosen until another author is chosen.
     if (authors && !authors.some((u) => u.id === authors.selected))
       authors.push({ id: authors.selected, name: this.name(authors.selected) });
     this.panel(
@@ -949,7 +993,7 @@ export class Journal {
       user = api.user;
     if (push && this.mode === "detail" && this.active && this.active !== e.id)
       this.trail.push(this.active);
-    const can = mayEdit(user, e) && (user.isGM || !e.awards?.length);
+    const can = mayEdit(user, e);
     const text = this.$("#comment")?.value;
     const scroll = this.$(".sheet-body")?.scrollTop ?? 0;
     const focus = this.root.activeElement?.id === "comment";
@@ -983,8 +1027,8 @@ export class Journal {
       cls = "trophy";
       html = `<div class="trophy-head">${seal(e.image, api.route, "big")}<p class="lede">${esc(e.subtitle)}</p></div>
    <h3>${esc(t("holders"))}</h3>
-   <div class="faces large" role="group" aria-label="${esc(t("holders"))}" data-entry="${esc(e.id)}">${this.players.map((u) => this.face(u, e, user.isGM)).join("") || `<small>${esc(t("noPlayers"))}</small>`}</div>
-   ${user.isGM && this.players.length ? `<small class="hint">${esc(t("toggleHint"))}</small>` : ""}
+   <div class="faces large" role="group" aria-label="${esc(t("holders"))}" data-entry="${esc(e.id)}">${this.players.map((u) => this.face(u, e, mayManage(user))).join("") || `<small>${esc(t("noPlayers"))}</small>`}</div>
+   ${mayManage(user) && this.players.length ? `<small class="hint">${esc(t("toggleHint"))}</small>` : ""}
    <ul class="awards">${e.awards.map((a) => `<li>${icon("award")}<b>${esc(this.name(a.user))}</b><time>${this.date(a.at)}</time><small>${esc(t("by"))} ${esc(this.name(a.by))}</small></li>`).join("")}</ul>
    ${byline}`;
     } else if (sections.entities.includes(e.kind)) {
@@ -1027,15 +1071,15 @@ export class Journal {
      e.kind === "theory"
        ? `<div class="row verdict-row">${this.votes(e)}</div>
    ${
-     user.isGM
+     mayManage(user)
        ? `<section class="judge" aria-label="${esc(t("gmCall"))}"><p class="group">${esc(t("gmCall"))}</p>
     <div class="control"><span>${esc(t("status"))}</span>${segmented("verdict", t("status"), states.map((s) => ({ value: s, label: t(s) })), e.status)}</div>
-    <div class="control"><span>${esc(t("heat"))}</span>${segmented("heat", t("heat"), [{ value: "", label: t("noHeat") }, ...[...heats].reverse().map((h) => ({ value: h, label: t(h), icon: heatGlyphs[h] }))], e.heat ?? "")}</div>
+    <div class="control"><span>${esc(t("heat"))}</span>${segmented("heat", t("heat"), [{ value: "", label: t("noHeat") }, ...heats.map((h) => ({ value: h, label: t(h), icon: heatGlyphs[h] }))], e.heat ?? "")}</div>
    </section>`
        : ""
    }
    <section class="discussion"><h3>${esc(t("comments"))} <span class="count">${e.comments.length}</span></h3>
-    ${e.comments.map((c) => `<div class="comment"><div class="row"><b>${esc(this.name(c.author))}</b><time>${this.date(c.at)}</time>${user.isGM || c.author === user.id ? btn("removeComment", t("remove"), "trash-2", "square danger", c.id) : ""}</div><p>${esc(c.text)}</p></div>`).join("")}
+    ${e.comments.map((c) => `<div class="comment"><div class="row"><b>${esc(this.name(c.author))}</b><time>${this.date(c.at)}</time>${mayManage(user) || c.author === user.id ? btn("removeComment", t("remove"), "trash-2", "square danger", c.id) : ""}</div><p>${esc(c.text)}</p></div>`).join("")}
     <form class="reply"><textarea required id="comment" name="text" maxlength="2000" placeholder="${esc(t("comment"))}" aria-label="${esc(t("comment"))}">${esc(text)}</textarea><button type="submit" class="primary">${esc(t("post"))}</button></form>
    </section>`
        : ""
@@ -1080,7 +1124,7 @@ export class Journal {
           { value: "xlarge", label: t("sizeXlarge") },
         ],
       })}</div>
-   ${api.user.isGM ? `<div class="stack"><p class="group">${esc(t("gmTools"))}</p>${btn("export", t("export"), "download")}<small>${esc(t("exportHint"))}</small></div>` : ""}`,
+   ${mayManage(api.user) ? `<div class="stack"><p class="group">${esc(t("journalTools"))}</p>${btn("export", t("export"), "download")}<small>${esc(t("exportHint"))}</small></div>` : ""}`,
       null,
       "narrow",
     );
@@ -1100,7 +1144,7 @@ export class Journal {
     <input type="file" id="file" hidden accept="image/png,image/jpeg,image/gif,image/webp,image/avif"></div>
     ${upload && browse ? "" : `<small>${upload ? "" : esc(t("uploadAccess"))} ${browse ? "" : esc(t("browseAccess"))}</small>`}
     ${insert ? `<label class="field">${esc(t("caption"))}<input id="caption" maxlength="160"></label>` : ""}
-    <form class="row path"><label class="field">${esc(t(api.user.role >= 2 ? "localOrWeb" : "local"))}<input name="path" placeholder="${api.user.role >= 2 ? "icons/… · https://…" : "icons/…"}" maxlength="512" required autocomplete="off"></label><button type="submit">${esc(t("use"))}</button></form></div></section>`;
+    <form class="row path"><label class="field">${esc(t(mayManage(api.user) ? "localOrWeb" : "local"))}<input name="path" placeholder="${mayManage(api.user) ? "icons/… · https://…" : "icons/…"}" maxlength="512" required autocomplete="off"></label><button type="submit">${esc(t("use"))}</button></form></div></section>`;
     picker.querySelector(".sheet-body button").focus();
   }
   // Existing files are chosen in Foundry's own file browser, which each host adapts to its
@@ -1137,13 +1181,13 @@ export class Journal {
     this.$("#viewer").replaceChildren();
     this.$("#panel .zoom")?.focus({ preventScroll: true });
   }
-  choose(path) {
+  choose(path, thumbnail = "") {
     // GMs and trusted players may also type a web address; players only one on the world's own
     // storage. Addresses the host's upload or file browser returned are the GM's to check.
     if (path !== "" && !safeImage(path)) throw Error("invalid");
     if (
       webImage(path) &&
-      this.api.user.role < 2 &&
+      !mayManage(this.api.user) &&
       !this.api.hosted(path) &&
       !this.api.hosts().includes(originOf(path))
     )
@@ -1160,6 +1204,7 @@ export class Journal {
       );
       area.focus();
     } else {
+      this.coverThumb = thumbnail;
       this.$("[name=image]").value = path;
       this.$("#current").innerHTML =
         this.editKind === "achievement"
@@ -1193,6 +1238,7 @@ export class Journal {
     }
     const values = Object.fromEntries(data);
     values.dead = data.has("dead");
+    if (values.image && this.coverThumb) values.thumbnail = this.coverThumb;
     await this.save(
       {
         op: id ? "edit" : "create",
@@ -1342,6 +1388,7 @@ export class Journal {
         return;
       }
       case "export": {
+        if (!mayManage(api.user)) throw Error("forbidden");
         const link = document.createElement("a");
         link.href = URL.createObjectURL(
           new Blob(
