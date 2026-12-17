@@ -2,7 +2,9 @@
 const ID = "domus-nobilium-lore-suite";
 const handlers = {},
   settings = {},
-  world = {};
+  // Foundry's own "core.permissions": Assistant GMs and up modify settings until the module says.
+  world = { permissions: { SETTINGS_MODIFY: [3, 4] } };
+settings.permissions = { scope: "world" };
 let hookIds = 0;
 const add = (key, fn) => {
   (handlers[key] ??= []).push([++hookIds, fn]);
@@ -18,7 +20,15 @@ window.Hooks = {
       ([id, fn]) => id !== ref && fn !== ref,
     )),
 };
-window.CONST = { KEYBINDING_PRECEDENCE: { PRIORITY: 0 } };
+window.CONST = {
+  KEYBINDING_PRECEDENCE: { PRIORITY: 0 },
+  USER_ROLES: { PLAYER: 1, TRUSTED: 2, ASSISTANT: 3, GAMEMASTER: 4 },
+};
+// Like Foundry, cancel at the document any drag whose target isn't marked draggable. An element
+// in a shadow root reaches here as its host.
+document.addEventListener("dragstart", (event) => {
+  if (event.target.getAttribute?.("draggable") !== "true") event.preventDefault();
+});
 const actor = location.hash.slice(1);
 // "?hosted" plays a host that keeps files in its own storage, like Sqyre or The Forge: it
 // replaces the FilePicker class, answers uploads with CDN addresses without an extension, and
@@ -49,7 +59,14 @@ const users = [
     : null,
   avatar: "icons/svg/mystery-man.svg",
   color: { css },
-  can: () => true,
+  // Foundry's role permissions: only "Modify Configuration Settings" varies here.
+  // Tests change file permissions through files().
+  can(permission) {
+    return permission === "SETTINGS_MODIFY"
+      ? role === 4 || world.permissions.SETTINGS_MODIFY.includes(role)
+      : this.files(permission);
+  },
+  files: () => true,
   setFlag: (ns, k, v) =>
     publish({ doc: id, changed: { flags: { [ns]: { [k]: v } } } }),
 }));
@@ -197,8 +214,12 @@ window.game = {
     },
     get: (ns, k) => world[k],
     set: async (ns, k, v) => {
-      if (settings[k].scope === "world") {
+      if (ns === "core") {
         if (!game.user.isGM) throw Error("forbidden");
+        return publish({ key: k, value: v });
+      }
+      if (settings[k].scope === "world") {
+        if (!game.user.can("SETTINGS_MODIFY")) throw Error("forbidden");
         await publish({ key: k, value: v });
       } else {
         world[k] = v;

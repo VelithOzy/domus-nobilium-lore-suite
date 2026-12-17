@@ -218,9 +218,13 @@ export class Journal {
       }
     });
     // Dropping on a folder files the entry. Dropping on a sibling sets its position.
+    // Foundry cancels, at the document, every drag whose target isn't marked draggable. Seen from
+    // there, a card in this shadow root is its host, so the journal's own drags stop here.
     this.win.addEventListener("dragstart", (event) => {
       const card = event.target.closest?.("[data-drag]");
-      if (!card || this.busy) return;
+      if (!card) return;
+      event.stopPropagation();
+      if (this.busy) return event.preventDefault();
       this.dragging = card;
       event.dataTransfer.setData("text/plain", card.querySelector("h2")?.textContent ?? "");
       event.dataTransfer.effectAllowed = "move";
@@ -240,6 +244,7 @@ export class Journal {
         }
       }
       if (!target) return;
+      event.stopPropagation();
       event.preventDefault();
       event.dataTransfer.dropEffect = "move";
     });
@@ -254,6 +259,7 @@ export class Journal {
       const id = this.dragging?.dataset.drag;
       this.endDrag();
       if (!target) return;
+      event.stopPropagation();
       event.preventDefault();
       if (target.hasAttribute("data-drop"))
         return this.run(() => this.save({ op: "move", ids: [id], folder: target.dataset.drop }));
