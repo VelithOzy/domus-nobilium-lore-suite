@@ -24,11 +24,18 @@ for (const path of [
   "module.json",
   "styles/journal.css",
   "assets/dusk.webp",
-  ...Array.from({ length: 9 }, (_, i) => "assets/relic-" + i + ".webp"),
 ]) {
   assert.ok(contents[path]?.length, path);
   assert.ok(payload[path].equals(contents[path]));
 }
+// The faces the journal registers ship with it.
+for (const family of ["literata", "source-sans-3"]) {
+  assert.ok(contents["assets/" + family + "-LICENSE.txt"]?.length, family);
+  for (const face of ["400-normal", "400-italic", "600-normal"])
+    assert.ok(contents["assets/" + family + "-latin-" + face + ".woff2"]?.length, family + " " + face);
+}
+// The bundled achievement icons were removed and must not come back.
+assert.ok(!Object.keys(contents).some((path) => /relic/i.test(path)));
 mkdirSync("dist", { recursive: true });
 writeFileSync("dist/module.zip", zip);
 writeFileSync("dist/module.json", payload["module.json"]);
