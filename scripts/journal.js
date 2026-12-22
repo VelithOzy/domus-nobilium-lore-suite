@@ -12,6 +12,9 @@ import {
   sections,
   states,
   heats,
+  questStates,
+  stepStates,
+  unfinished,
   safeImage,
   webImage,
   originOf,
@@ -28,8 +31,6 @@ import {
   frame,
   initials,
   prose,
-  plain,
-  firstImage,
   minutes,
   glyphs,
   plural,
@@ -37,22 +38,35 @@ import {
   form,
   seal,
   tags,
+  mainTag,
+  steps,
+  stepRow,
   domainsOf,
 } from "./render.js";
 import { Thumbnails, cardSize } from "./thumbnails.js";
 import { cropButton, openCropper } from "./cropper.js";
+import { Digests, norm } from "./digest.js";
+import { fill, forget, patch } from "./patch.js";
+import { Tracker } from "./tracker.js";
 
-const norm = (v) =>
-  String(v ?? "")
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase();
 const summaries = {
   npc: ["occupation", "affiliation"],
   faction: ["base", "leader"],
   pantheon: ["epithet", "domains"],
   place: ["region"],
 };
+
+// Scrolls a box just enough to show its selected item, without moving anything around it.
+function reveal(box) {
+  const item = [...box.querySelectorAll("[aria-current], [aria-pressed=true]")].filter((n) => n.offsetWidth).at(-1);
+  if (!item) return;
+  const a = item.getBoundingClientRect(),
+    b = box.getBoundingClientRect();
+  if (a.left < b.left || a.right > b.right)
+    box.scrollLeft += a.left - b.left - (b.width - a.width) / 2;
+  if (a.top < b.top || a.bottom > b.bottom)
+    box.scrollTop += a.top - b.top - (b.height - a.height) / 2;
+}
 
 export class Journal {
   constructor(api) {
@@ -63,9 +77,12 @@ export class Journal {
     this.kind = "achievement";
     this.trail = [];
     this.thumbnails = new Thumbnails();
+    this.digests = new Digests();
     this.pendingAwards = new Map();
+    this.pendingSteps = new Map();
     this.reset();
     this.saved = new Set(this.read("bookmarks"));
+    this.pins = new Set(this.read("pins"));
     const host = document.createElement("div");
     host.id = ID;
     document.body.append(host);
@@ -103,8 +120,18 @@ export class Journal {
       document.fonts.add(font);
       font.load().catch(console.warn);
     }
-    this.root.innerHTML = `<link rel="stylesheet" href="${esc(assets)}styles/journal.css"><link rel="stylesheet" href="${esc(assets)}styles/cropper.css"><dialog aria-label="Domus Nobilium"><div id="page"></div><div id="panel" hidden></div><div id="picker" hidden></div><div id="cropper" hidden></div><div id="viewer" hidden></div><div id="pending" role="status"></div><div class="alerts" role="status"></div></dialog><div class="alerts" role="status"></div>`;
+    this.root.innerHTML = `<link rel="stylesheet" href="${esc(assets)}styles/journal.css"><link rel="stylesheet" href="${esc(assets)}styles/cropper.css"><link rel="stylesheet" href="${esc(assets)}styles/quests.css"><dialog aria-label="Domus Nobilium"><div id="page"><div class="shell"><aside class="rail"></aside><main><header class="top"></header><div id="notice"></div><div id="above"></div><div id="tools"></div><div id="list"></div></main></div></div><div id="panel" hidden></div><div id="picker" hidden></div><div id="cropper" hidden></div><div id="viewer" hidden></div><div id="pending" role="status"></div><div class="alerts" role="status"></div></dialog><section id="tracker" hidden></section><div class="alerts" role="status"></div>`;
     this.$ = (sel) => this.root.querySelector(sel);
+    this.tracker = new Tracker(this);
+    // Unlike the dialog, the tracker shows by itself, so it waits for the styles.
+    Promise.all(
+      [...this.root.querySelectorAll("link")].map(
+        (link) => new Promise((done) => (link.onload = link.onerror = done)),
+      ),
+    ).then(() => {
+      this.styled = true;
+      this.tracker.draw();
+    });
     this.win = this.$("dialog");
     this.win.addEventListener("cancel", (event) => {
       event.preventDefault();
@@ -124,6 +151,7 @@ export class Journal {
       if (event.target.closest("#viewer")) return this.hideViewer();
       const b = event.target.closest("[data-act]");
       if (b?.dataset.act === "toggle") return this.toggleAward(b);
+      if (b?.dataset.act === "objective") return this.mark(b.dataset.id, b.dataset.objective);
       if (b) this.run(() => this.click(b.dataset.act, b.dataset.id, b));
       else if (["panel", "picker"].includes(event.target.id)) this.back();
     });
@@ -144,7 +172,6 @@ export class Journal {
         if (id === "sort") this.chosenSort = value;
         else this.filter = value;
         this.draw();
-        this.$("#" + id)?.parentElement.querySelector(".menu-button").focus({ preventScroll: true });
       }
       if (id === "language")
         this.run(async () => {
@@ -152,10 +179,11 @@ export class Journal {
           this.settings();
           this.draw();
         });
-      if (id === "readingFont" || id === "textSize")
+      if (["readingFont", "textSize", "questTracker"].includes(id))
         this.run(async () => {
           await api.setPreference(id, value);
           this.applyReading();
+          this.tracker.draw();
         });
       if (id === "move")
         this.run(() =>
@@ -276,7 +304,20 @@ export class Journal {
     window.addEventListener(
       "keydown",
       (event) => {
-        if (
+        if (this.win.open && this.menuOpen && this.seek(event)) {
+          event.stopImmediatePropagation();
+          event.preventDefault();
+        } else if (
+          this.win.open &&
+          event.key === "Enter" &&
+          !event.isComposing &&
+          this.root.activeElement?.name === "objective"
+        ) {
+          // Enter in an objective starts the next one instead of saving the form.
+          event.stopImmediatePropagation();
+          event.preventDefault();
+          this.addStep(this.root.activeElement.closest(".step"));
+        } else if (
           this.win.open &&
           ((this.typing() && event.key !== "Tab") || event.key === "Escape")
         ) {
@@ -289,11 +330,11 @@ export class Journal {
       },
       true,
     );
-    // Open menus float over everything; anything that moves their trigger closes them.
+    // Open menus float over everything; scrolling the box their trigger is in closes them.
     this.win.addEventListener(
       "scroll",
       (event) => {
-        if (this.menuOpen && !event.target.closest?.(".menu-list")) this.closeMenu();
+        if (this.menuOpen && event.target.contains(this.menuOpen)) this.closeMenu();
       },
       true,
     );
@@ -331,6 +372,29 @@ export class Journal {
     menu.querySelector(".menu-button").setAttribute("aria-expanded", "false");
     menu.querySelector(".menu-list").hidden = true;
     if (focus && menu.isConnected) menu.querySelector(".menu-button").focus({ preventScroll: true });
+    // The entry changed while its menu was open. A choice being made comes first.
+    if (this.late) setTimeout(() => this.refresh());
+    this.late = false;
+    return true;
+  }
+  // Letters jump to the next option that starts with them, as in a native select.
+  seek({ key, ctrlKey, altKey, metaKey }) {
+    if (key.length !== 1 || ctrlKey || altKey || metaKey) return false;
+    const now = Date.now();
+    const typed = now - this.soughtAt < 700 ? this.sought : "";
+    // Space chooses the option, unless it continues a word.
+    if (key === " " && !typed) return false;
+    this.sought = typed + norm(key);
+    this.soughtAt = now;
+    const options = [...this.menuOpen.querySelectorAll("[role=option]")];
+    const at = options.indexOf(this.root.activeElement);
+    // The same letter again moves on to the next match.
+    const again = [...this.sought].every((c) => c === this.sought[0]);
+    const word = again ? this.sought[0] : this.sought;
+    const from = Math.max(0, again ? at + 1 : at);
+    [...options.slice(from), ...options.slice(0, from)]
+      .find((o) => norm(o.dataset.label).startsWith(word))
+      ?.focus();
     return true;
   }
   pickOption(option) {
@@ -384,7 +448,7 @@ export class Journal {
   reset() {
     Object.assign(this, {
       query: "",
-      filter: "all",
+      filter: this.kind === "quest" ? "active" : "all",
       folder: "all",
       person: this.api.user.isGM ? "party" : this.api.user.id,
       chosenSort: null,
@@ -394,7 +458,7 @@ export class Journal {
   get sort() {
     return this.chosenSort ?? (this.api.manual(this.kind)
       ? "manual"
-      : this.kind === "theory" ? "popular" : "title");
+      : { theory: "popular", quest: "recent" }[this.kind] ?? "title");
   }
   get players() {
     return this.api
@@ -441,7 +505,18 @@ export class Journal {
     if (!this.win.open && !this.away) {
       this.draw();
       this.win.showModal();
+      this.reveal();
     }
+  }
+  // Opens the journal straight on a quest, from the tracker.
+  show(id) {
+    const e = this.entry(id);
+    if (!e || this.win.open || this.away) return;
+    this.kind = e.kind;
+    this.reset();
+    this.filter = e.status;
+    this.open();
+    this.detail(e);
   }
   toggle() {
     if (this.win.open) this.back();
@@ -461,27 +536,45 @@ export class Journal {
     this.clear();
   }
   clear() {
+    this.closeMenu();
     this.mode = null;
     this.dirty = false;
     this.active = null;
     this.trail = [];
     this.$("#panel").hidden = true;
     this.$("#panel").replaceChildren();
+    forget(this.$("#panel"));
     this.$("#page").inert = false;
     this.draw();
     [...this.root.querySelectorAll(".rail .selected")]
       .find((n) => n.offsetWidth)
       ?.focus({ preventScroll: true });
   }
-  // An achievement toast passes its picture, possibly "", and shows its seal.
-  toast(text, path = null) {
+  // News comes with a picture and stays a little longer.
+  toast(text, art = "") {
     const node = document.createElement("div");
     const [lead, ...rest] = String(text).split("\n");
     node.innerHTML =
-      (path === null ? "" : seal(path, this.api.route)) +
+      art +
       `<span>${rest.length ? `<small>${esc(lead)}</small><b>${esc(rest.join(" "))}</b>` : esc(lead)}</span>`;
     this.root.querySelectorAll(".alerts")[this.win.open ? 0 : 1].append(node);
-    setTimeout(() => node.remove(), path === null ? 3500 : 6500);
+    setTimeout(() => node.remove(), art ? 6500 : 3500);
+  }
+  // Tells of new and finished quests since the last look, except to whoever made the change.
+  news(entries) {
+    const before = this.known;
+    const quests = entries.filter((e) => e.kind === "quest");
+    this.known = new Map(quests.map((e) => [e.id, e.status]));
+    if (!before) return;
+    for (const e of quests) {
+      const was = before.get(e.id);
+      const what =
+        was === undefined
+          ? unfinished(e) && !this.creating && "newQuest"
+          : was !== e.status && !unfinished(e) && e.id !== this.finishing && e.status;
+      if (what)
+        this.toast(this.t(what + "Toast") + "\n" + e.title, `<span class="seal">${icon("compass")}</span>`);
+    }
   }
   // Reading preferences live on the host, so the stylesheet applies them without a redraw.
   applyReading() {
@@ -500,15 +593,19 @@ export class Journal {
       if (!mine) seen.delete(e.id);
       if (!mine || seen.has(e.id)) continue;
       seen.add(e.id);
-      this.toast(this.t("unlocked") + "\n" + e.title, e.image ?? "");
+      this.toast(this.t("unlocked") + "\n" + e.title, seal(e.image ?? "", this.api.route));
     }
     this.store("seen", [...seen]);
+    this.news(entries);
+    this.tracker.draw();
     if (!this.win.open) return;
     this.draw(entries);
     if (this.mode === "detail" && !this.busy) {
       const e = this.entry(this.active);
-      if (e) this.detail(e);
-      else this.clear();
+      if (!e) this.clear();
+      // An open menu isn't pulled from under the pointer. The page catches up when it closes.
+      else if (this.menuOpen) this.late = true;
+      else this.detail(e);
     }
   }
   async run(fn) {
@@ -528,6 +625,9 @@ export class Journal {
       await fn();
     } catch (err) {
       console.warn(ID, err);
+      // A menu on the entry's page may show a choice that wasn't saved, and the message below
+      // is only for now: the next redraw starts the page over.
+      if (this.mode === "detail") forget(this.$("#panel"));
       // A host's own reason, such as why it refused an upload, follows the message.
       const message =
         (this.tk(err.message) || this.t("failed")) +
@@ -570,36 +670,93 @@ export class Journal {
 
   // Layout: an index of every kind on the left, the selected kind on the right.
   draw(entries = this.api.entries()) {
-    const { kind, t, api } = this;
-    if (this.dragging) this.endDrag();
-    const page = this.$("#page");
-    const y = page.scrollTop;
-    const focused = this.root.activeElement?.id === "search";
-    const folder = this.api.folders().find((f) => f.id === this.folder);
+    const { kind } = this;
     const all = entries.filter((e) => e.kind === kind);
+    const page = this.$("#page"),
+      rail = this.$(".rail");
+    const y = page.scrollTop;
+    this.keepFocus(() => {
+      const strips = () => [rail, ...rail.querySelectorAll("nav, .strip")];
+      const places = strips().map((n) => [n.scrollLeft, n.scrollTop]);
+      if (fill(rail, this.rail(entries, all)))
+        strips().forEach((n, i) => ([n.scrollLeft, n.scrollTop] = places[i] ?? [0, 0]));
+      fill(this.$(".top"), this.top(all));
+      fill(
+        this.$("#notice"),
+        this.api.online()
+          ? ""
+          : `<p class="notice" role="status">${icon("triangle-alert")} ${esc(this.t("offline"))}</p>`,
+      );
+      fill(
+        this.$("#above"),
+        kind === "achievement" ? this.roster(all) : kind === "quest" ? this.tabs() : "",
+      );
+      fill(this.$("#tools"), this.toolbar());
+      const search = this.$("#search");
+      if (search.value !== this.query) search.value = this.query;
+      this.list(all);
+    });
+    if (this.menuOpen && !this.menuOpen.isConnected) this.menuOpen = null;
+    if (this.dragging && !this.dragging.isConnected) this.endDrag();
+    page.scrollTop = y;
+    const place = this.whereabouts;
+    if (this.place !== place && this.win.open) this.reveal();
+  }
+  get whereabouts() {
+    return [this.kind, this.folder, this.filter].join("/");
+  }
+  // Brings the selected kind, folder and tab into view.
+  reveal() {
+    this.place = this.whereabouts;
+    for (const box of this.root.querySelectorAll(".rail, .rail nav, .rail .strip, .tabs")) reveal(box);
+  }
+  // Redraws, then gives the keyboard focus back to the same control if it was replaced.
+  keepFocus(redraw) {
+    const el = this.root.activeElement;
+    const same = el && this.finder(el);
+    const caret = el?.matches("#search, textarea") && [el.selectionStart, el.selectionEnd];
+    redraw();
+    // A control that only moved loses the focus too.
+    if (!same || this.root.activeElement === el) return;
+    const again = [...this.root.querySelectorAll(same)].find((n) => n.offsetWidth);
+    again?.focus({ preventScroll: true });
+    if (caret) again?.setSelectionRange(...caret);
+  }
+  // A selector for the same control in freshly drawn markup.
+  finder(el) {
+    const quote = (v) => `"${CSS.escape(v)}"`;
+    const input = el.closest(".menu")?.querySelector("input");
+    if (input)
+      return `.menu:has(${input.id ? "#" + CSS.escape(input.id) : `[name=${quote(input.name)}]`}) .menu-button`;
+    if (el.id) return "#" + CSS.escape(el.id);
+    if (!el.dataset.act) return "";
+    const area = el.closest("#page, #panel, #tracker")?.id;
+    return (
+      (area ? `#${area} ` : "") +
+      ["act", "id", "user", "objective"]
+        .filter((k) => k in el.dataset)
+        .map((k) => `[data-${k}=${quote(el.dataset[k])}]`)
+        .join("")
+    );
+  }
+  top(all) {
+    const { kind, t, api } = this;
+    const folder = api.folders().find((f) => f.id === this.folder);
     const count = all.length;
-    page.innerHTML = `<div class="shell">
-  <aside class="rail">${this.rail(entries, all)}</aside>
-  <main>
-   <header class="top">
-    <div class="heading">
-     ${kind === "achievement" ? "" : `<p class="eyebrow">${esc(t(sectionOf(kind)))}${folder ? ` <span aria-hidden="true">/</span> ${esc(t(plural(kind)))}` : ""}</p>`}
+    // Achievements and quests stand on their own in the index.
+    const crumbs = [
+      ...(sections[sectionOf(kind)].length > 1 ? [t(sectionOf(kind))] : []),
+      ...(folder ? [t(plural(kind))] : []),
+    ];
+    return `<div class="heading">
+     ${crumbs.length ? `<p class="eyebrow">${crumbs.map(esc).join(' <span aria-hidden="true">/</span> ')}</p>` : ""}
      <div class="title-row"><h1>${esc(folder ? folder.name : t(plural(kind)))}</h1><span class="count">${count && !folder ? count : ""}</span>
       ${folder && mayFolder(api.user, folder) ? btn("renameFolder", this.tk("renameFolder"), "pencil", "ghost small", folder.id) + btn("removeFolder", this.tk("removeFolder"), "trash-2", "ghost small danger", folder.id) : ""}</div>
      <p class="lede">${esc(t("about" + kind + (mayManage(api.user) && kind === "achievement" ? "GM" : "")))}</p>
     </div>
     <div class="row end top-actions">
      ${btn("settings", t("settings"), "settings", "square")}${btn("close", t("close"), "x", "square")}
-    </div>
-   </header>
-   ${api.online() ? "" : `<p class="notice" role="status">${icon("triangle-alert")} ${esc(t("offline"))}</p>`}
-   ${kind === "achievement" ? this.roster(all) : ""}
-   ${this.toolbar()}
-   <div id="list"></div>
-  </main></div>`;
-    this.list(all);
-    page.scrollTop = y;
-    if (focused) this.$("#search").focus({ preventScroll: true });
+    </div>`;
   }
   rail(entries, current) {
     const { t, kind } = this;
@@ -624,12 +781,13 @@ export class Journal {
     const group = (s) =>
       `<p class="group" aria-hidden="true">${esc(t(s))}</p>${sections[s].map(item).join("")}`;
     return `<div class="crest">${icon("crown")}<span>Domus Nobilium</span></div>
-  <nav aria-label="${esc(t("index"))}">${item("achievement")}${group("entities")}${group("lore")}</nav>
+  <nav aria-label="${esc(t("index"))}">${item("achievement")}${item("quest")}${group("entities")}${group("lore")}</nav>
   ${filed.includes(kind) ? tree("strip") : ""}`;
   }
   // Folders of the selected kind: a branch in the index, or a chip row on narrow screens.
   tree(style, folders, counts, total) {
     const { t, kind, api } = this;
+    if (!folders.length && !mayCreate(api.user, kind)) return "";
     const name = this.tk("foldersOf").replace("{kind}", t(plural(kind)));
     const row = (id, label, glyph, n, drop) =>
       `<button type="button" class="folder ${this.folder === id ? "selected" : ""}" data-act="folder" data-id="${esc(id)}" ${this.folder === id ? 'aria-current="true"' : ""} ${drop === undefined ? "" : `data-drop="${esc(drop)}"`}>${icon(glyph)}<span>${esc(label)}</span><small>${n || ""}</small></button>`;
@@ -649,6 +807,16 @@ export class Journal {
     };
     return `<div class="roster" role="group" aria-label="${esc(t("progressBy"))}">${who("party", t("party"), `<span class="face lit party">${icon("users")}</span>`)}${this.players
       .map((u) => who(u.id, u.name, this.face(u)))
+      .join("")}</div>`;
+  }
+  // Quests by status. list() fills in the counts, which follow the search.
+  tabs() {
+    const { t } = this;
+    return `<div class="tabs" role="group" aria-label="${esc(t("questStatus"))}">${questStates
+      .map(
+        (s) =>
+          `<button type="button" class="${this.filter === s ? "selected" : ""}" data-act="filter" data-id="${s}" aria-pressed="${this.filter === s}"><span>${esc(t("tab" + s))}</span><small></small></button>`,
+      )
       .join("")}</div>`;
   }
   toolbar() {
@@ -681,13 +849,13 @@ export class Journal {
             label: t("sort"),
             glyph: "arrow-up-down",
             value: this.sort,
-            items: (kind === "theory" ? ["popular", "recent", "title", "manual"] : ["title", "recent", "manual"]).map((k) => ({
+            items: ({ theory: ["popular", "recent", "title", "manual"], quest: ["recent", "title", "manual"] }[kind] ?? ["title", "recent", "manual"]).map((k) => ({
               value: k,
               label: t(k === "title" ? "alpha" : k),
             })),
           });
     return `<div class="toolbar">
-   <label class="search">${icon("search")}<input id="search" type="search" placeholder="${esc(t("searchIn"))} ${esc(t(plural(kind)))}" aria-label="${esc(t("search"))}" value="${esc(this.query)}" autocomplete="off"><kbd aria-hidden="true">/</kbd></label>
+   <label class="search">${icon("search")}<input id="search" type="search" placeholder="${esc(t("searchIn"))} ${esc(t(plural(kind)))}" aria-label="${esc(t("search"))}" autocomplete="off"><kbd aria-hidden="true">/</kbd></label>
    ${filter}${sort}
    ${btn("favorites", t("favorites"), "bookmark", "chip " + (this.favorites ? "selected" : ""), "", `aria-pressed="${this.favorites}"`)}
    <span class="spacer"></span>
@@ -698,26 +866,29 @@ export class Journal {
     const { kind, api, filter } = this;
     const folderIds = this.folder === "all" ? null : new Set(api.folders().map((f) => f.id));
     const q = norm(this.query.trim());
-    const shown = all.filter((e) => {
+    const found = all.filter((e) => {
       if (folderIds) {
         const want = this.folder === "none" ? "" : this.folder;
         if ((folderIds.has(e.folder) ? e.folder : "") !== want) return false;
       }
       if (this.favorites && !this.saved.has(e.id)) return false;
-      if (
-        q &&
-        !norm(
-          [e.title, ...fields[kind].map((f) => plain(e[f])), e.deities, this.name(e.author)].join(" "),
-        ).includes(q)
-      )
+      if (q && !this.digests.of(e).search.includes(q) && !norm(this.name(e.author)).includes(q))
         return false;
+      return true;
+    });
+    const shown = found.filter((e) => {
       if (filter === "all") return true;
+      if (kind === "quest") return e.status === filter;
       if (kind === "achievement") return this.earned(e) === (filter === "earned");
       if (kind === "npc") return filter === "dead" ? e.dead : e.relation === filter;
       if (kind === "theory")
         return heats.includes(filter) ? (e.heat ?? "") === filter : e.status === filter;
       return true;
     });
+    if (kind === "quest")
+      for (const s of questStates)
+        this.$(`.tabs [data-id=${s}] small`).textContent =
+          found.filter((e) => e.status === s).length || "";
     sortEntries(shown, this.sort, api.locale());
     const list = this.$("#list");
     list.className =
@@ -726,18 +897,19 @@ export class Journal {
         ? "medals"
         : sections.entities.includes(kind)
           ? "gallery " + kind
-          : kind === "theory"
-            ? "ledgers"
-            : "docs");
+          : { theory: "ledgers", quest: "quests" }[kind] ?? "docs");
     // Across all gods and entities, each pantheon gathers its own; those in none come last.
     const grouped = kind === "pantheon" && this.folder === "all" && shown.length && this.folders().length;
     if (grouped) list.className = "list pantheons";
     const players = kind === "achievement" ? this.players : null;
-    list.innerHTML = !shown.length
-      ? this.empty(all)
-      : grouped
-        ? this.pantheons(shown)
-        : shown.map((e) => players ? this.medal(e, players) : this.card(e)).join("");
+    patch(
+      list,
+      !shown.length
+        ? [{ key: "", html: this.empty(all, found) }]
+        : grouped
+          ? this.pantheons(shown)
+          : shown.map((e) => ({ key: e.id, html: players ? this.medal(e, players) : this.card(e) })),
+    );
     this.thumbnails.watch(list);
   }
   pantheons(shown) {
@@ -748,19 +920,27 @@ export class Journal {
     const byFolder = new Map(groups.map((g) => [g.id, []]));
     for (const e of shown) (byFolder.get(e.folder) ?? byFolder.get("")).push(e);
     return groups
+      .filter((g) => byFolder.get(g.id).length)
       .map((g) => {
         const members = byFolder.get(g.id);
-        return members.length
-          ? `<section class="pantheon-group ${g.id ? "" : "unfiled"}" aria-labelledby="pantheon-${esc(g.id || "none")}">
+        return {
+          key: "group:" + g.id,
+          html: `<section class="pantheon-group ${g.id ? "" : "unfiled"}" aria-labelledby="pantheon-${esc(g.id || "none")}">
    <header class="pantheon-head"><h2 id="pantheon-${esc(g.id || "none")}">${icon(g.id ? "sun" : "folder")}<span>${esc(g.name)}</span></h2><small>${members.length}</small></header>
-   <div class="gallery pantheon">${members.map((e) => this.card(e)).join("")}</div>
-  </section>`
-          : "";
-      })
-      .join("");
+   <div class="gallery pantheon"></div>
+  </section>`,
+          inner: { sel: ".gallery", items: members.map((e) => ({ key: e.id, html: this.card(e) })) },
+        };
+      });
   }
-  empty(all) {
+  empty(all, found) {
     const { kind, api, t } = this;
+    // Quests that match are all under other tabs.
+    if (kind === "quest" && found.length)
+      return `<div class="empty">
+  <span class="glyph">${icon(glyphs.quest)}</span>
+  <h2>${esc(t("empty" + this.filter))}</h2>
+  <p>${esc(t("emptyTabHint"))}</p></div>`;
     const starter = !all.length && mayManage(api.user) && kind === "achievement";
     const can = mayCreate(api.user, kind);
     const filtered = all.length > 0;
@@ -791,7 +971,7 @@ export class Journal {
   }
   card(e) {
     if (sections.entities.includes(e.kind)) return this.figure(e);
-    return e.kind === "theory" ? this.ledger(e) : this.doc(e);
+    return { theory: () => this.ledger(e), quest: () => this.quest(e) }[e.kind]?.() ?? this.doc(e);
   }
   drag(e) {
     return mayEdit(this.api.user, e)
@@ -823,6 +1003,66 @@ export class Journal {
     const domains = domainsOf(e.domains);
     return `${e.epithet ? `<span class="epithet">${esc(e.epithet)}</span>` : ""}${domains.length ? `<span class="domains">${domains.map((d) => `<span>${esc(d)}</span>`).join("")}</span>` : ""}`;
   }
+  get manages() {
+    return mayManage(this.api.user);
+  }
+  // An objective's state, ahead of the save while one is on its way.
+  stateOf(e, o) {
+    return this.pendingSteps.get(e.id + ":" + o.id)?.state ?? o.state;
+  }
+  progress(e) {
+    return [e.objectives.filter((o) => this.stateOf(e, o) === "done").length, e.objectives.length];
+  }
+  quest(e) {
+    const { t } = this;
+    const [done, total] = this.progress(e);
+    const { excerpt } = this.digests.of(e);
+    const facts = ["giver", "reward"].filter((f) => e[f]).map((f) => `${t(f)}: ${e[f]}`);
+    return `<article class="quest ${e.status}" ${this.drag(e)}>
+   <button type="button" class="hit" data-act="detail" data-id="${esc(e.id)}">
+    <span class="progress">${total ? `<b>${done}/${total}</b><i style="--p:${Math.round((done * 100) / total)}%"></i>` : icon(glyphs.quest)}</span>
+    <span class="copy">${mainTag(e, t)}<h2>${esc(e.title)}</h2>
+    ${excerpt ? `<p>${esc(excerpt)}</p>` : ""}
+    ${facts.length ? `<span class="meta">${esc(facts.join(" · "))}</span>` : ""}</span>
+   </button>${this.pinButton(e)}${this.ribbon(e)}
+  </article>`;
+  }
+  // The main quest is on everyone's tracker, so there is nothing to pin.
+  pinButton(e) {
+    if (!unfinished(e) || e.primary) return "";
+    const on = this.pins.has(e.id);
+    return btn("pin", this.t(on ? "unpin" : "pin"), "pin", "square " + (on ? "selected" : ""), e.id, `aria-pressed="${on}"`);
+  }
+  // Moves an objective on: open, done, failed, open. It shows at once, and clicks don't wait
+  // for the save before them.
+  async mark(id, objective) {
+    const e = this.entry(id);
+    const o = e?.objectives.find((x) => x.id === objective);
+    if (!o || !this.manages) return;
+    const key = id + ":" + objective;
+    const next = { state: stepStates[(stepStates.indexOf(this.stateOf(e, o)) + 1) % stepStates.length] };
+    this.pendingSteps.set(key, next);
+    this.refresh();
+    let failure;
+    try {
+      await this.api.send({ op: "objective", id, objective, state: next.state });
+    } catch (err) {
+      console.warn(ID, err);
+      failure = err;
+    }
+    if (this.pendingSteps.get(key) === next) this.pendingSteps.delete(key);
+    this.refresh();
+    if (failure) this.toast(this.t(failure.message) || this.t("failed"));
+  }
+  // Adds an objective to the editor, after the given row or at the end.
+  addStep(after) {
+    const list = this.$("#panel .steps ol");
+    const html = stepRow(null, this.t);
+    if (after) after.insertAdjacentHTML("afterend", html);
+    else list.insertAdjacentHTML("beforeend", html);
+    (after?.nextElementSibling ?? list.lastElementChild).querySelector("input").focus();
+    this.dirty = true;
+  }
   ledger(e) {
     const { t } = this;
     return `<article class="ledger" ${this.drag(e)}>
@@ -830,19 +1070,19 @@ export class Journal {
    <button type="button" class="hit" data-act="detail" data-id="${esc(e.id)}">
     <span class="line">${tags(e, t)}</span>
     <h2>${esc(e.title)}</h2>
-    <p>${esc(plain(e.body).slice(0, 320))}</p>
+    <p>${esc(this.digests.of(e).excerpt)}</p>
     <span class="meta">${esc(this.name(e.author))} · <time>${this.date(e.created)}</time> · ${icon("message-circle")} ${e.comments.length}</span>
    </button>${this.ribbon(e)}
   </article>`;
   }
   doc(e) {
     const { t, api } = this;
-    const thumb = firstImage(e.body);
+    const { excerpt, minutes, thumb } = this.digests.of(e);
     return `<article class="doc" ${this.drag(e)}>
    <button type="button" class="hit" data-act="detail" data-id="${esc(e.id)}">
     <span class="copy"><h2>${esc(e.title)}</h2>
-    <p>${esc(plain(e.body).slice(0, 280))}</p>
-    <span class="meta">${esc(this.name(e.author))} · ${esc(t("minutes").replace("{n}", minutes(e.body)))}</span></span>
+    <p>${esc(excerpt)}</p>
+    <span class="meta">${esc(this.name(e.author))} · ${esc(t("minutes").replace("{n}", minutes))}</span></span>
     ${thumb ? `<span class="thumb">${picture(thumb, api.route, "", 240)}</span>` : ""}
    </button>${this.ribbon(e)}
   </article>`;
@@ -933,17 +1173,30 @@ export class Journal {
   }
 
   panel(mode, title, html, e, cls = "", head = "", sub = "") {
+    const panel = this.$("#panel");
+    // The same page drawn again, such as an entry someone else just changed.
+    const again = this.mode === mode && this.active === e?.id && !panel.hidden;
+    const draft = this.$("#comment")?.value;
     this.mode = mode;
     this.dirty = false;
     this.active = e?.id;
     this.revision = e?.revision;
-    const panel = this.$("#panel");
     this.$("#page").inert = true;
     panel.hidden = false;
     const backTo = mode === "detail" && this.trail.length ? this.entry(this.trail.at(-1)) : null;
-    panel.innerHTML = `<section role="dialog" aria-modal="true" aria-label="${esc(title)}" class="sheet ${cls}">
+    const markup = `<section role="dialog" aria-modal="true" aria-label="${esc(title)}" class="sheet ${cls}">
    <div class="sheet-head">${backTo ? btn("close", this.t("backTo") + " " + backTo.title, "arrow-left", "square") : ""}${sub ? `<div class="titles"><h2>${esc(title)}</h2><p class="epithet">${esc(sub)}</p></div>` : `<h2>${esc(title)}</h2>`}<div class="row end">${head}${btn("close", this.t("close"), "x", "square")}</div></div>
    <div class="sheet-body">${html}</div></section>`;
+    this.keepFocus(() => {
+      // Forms hold what the reader typed, so only an entry's page may be left as it is.
+      if (mode !== "detail") forget(panel);
+      const scroll = again ? this.$(".sheet-body").scrollTop : 0;
+      if (!fill(panel, markup)) return;
+      const comment = this.$("#comment");
+      if (comment && draft) comment.value = draft;
+      this.$(".sheet-body").scrollTop = scroll;
+    });
+    if (again && this.root.activeElement) return;
     (
       panel.querySelector(".sheet-body input:not([type=hidden]):not([type=file]):enabled") ||
       panel.querySelector(".sheet-head button")
@@ -1000,11 +1253,8 @@ export class Journal {
     if (push && this.mode === "detail" && this.active && this.active !== e.id)
       this.trail.push(this.active);
     const can = mayEdit(user, e);
-    const text = this.$("#comment")?.value;
-    const scroll = this.$(".sheet-body")?.scrollTop ?? 0;
-    const focus = this.root.activeElement?.id === "comment";
     const saved = this.saved.has(e.id);
-    const head = `${btn("bookmark", t(saved ? "unbookmark" : "bookmark"), "bookmark", "square " + (saved ? "selected" : ""), e.id, `aria-pressed="${saved}"`)}${can ? btn("edit", t("edit"), "pencil", "square", e.id) + btn("delete", t("remove"), "trash-2", "square danger", e.id) : ""}`;
+    const head = `${btn("bookmark", t(saved ? "unbookmark" : "bookmark"), "bookmark", "square " + (saved ? "selected" : ""), e.id, `aria-pressed="${saved}"`)}${e.kind === "quest" ? this.pinButton(e) : ""}${can ? btn("edit", t("edit"), "pencil", "square", e.id) + btn("delete", t("remove"), "trash-2", "square danger", e.id) : ""}`;
     const byline = `<p class="byline">${esc(t("recorded"))} ${esc(this.name(e.author))} · <time>${this.date(e.created)}</time>${e.body ? " · " + esc(t("minutes").replace("{n}", minutes(e.body))) : ""}</p>`;
     const move =
       filed.includes(e.kind) && mayEdit(user, e)
@@ -1064,6 +1314,27 @@ export class Journal {
     </aside>
     <div class="reading">${e.kind === "pantheon" ? divine : ""}${e.notes ? `<div class="prose">${prose(e.notes, api.route, this.resolve)}</div>` : `<p class="muted">${esc(t("noNotes"))}</p>`}${byline}</div>
    </div>`;
+    } else if (e.kind === "quest") {
+      cls = "reading-sheet quest-sheet";
+      const [done, total] = this.progress(e);
+      const facts = ["giver", "reward"]
+        .filter((f) => e[f])
+        .map((f) => `<div><dt>${esc(t(f))}</dt><dd>${esc(e[f])}</dd></div>`)
+        .join("");
+      html = `<article class="reading">
+    ${byline}
+    ${
+      can
+        ? `<div class="row">${segmented("questStatus", t("questStatus"), questStates.map((s) => ({ value: s, label: t("quest" + s) })), e.status)}
+     ${e.status === "active" ? btn("primary", t(e.primary ? "unsetPrimary" : "setPrimary"), "star", "chip " + (e.primary ? "selected" : ""), e.id, `aria-pressed="${e.primary}"`) : ""}</div>`
+        : `<div class="row">${tags(e, t)}</div>`
+    }
+    ${facts ? `<dl class="facts">${facts}</dl>` : ""}
+    <div class="objectives-head"><h3>${esc(t("objectives"))}</h3>${total ? `<span class="count">${done}/${total}</span>` : ""}</div>
+    ${total ? steps(e, this, t) + (can ? `<small class="hint">${esc(t("stepHint"))}</small>` : "") : `<p class="muted">${esc(t("noObjectives"))}</p>`}
+    ${e.notes ? `<h3>${esc(this.tk("notes", "quest"))}</h3><div class="prose">${prose(e.notes, api.route, this.resolve)}</div>` : ""}
+   </article>
+   ${move ? `<div class="row meta-row">${move}</div>` : ""}`;
     } else {
       cls = "reading-sheet";
       html = `<article class="reading">
@@ -1086,15 +1357,13 @@ export class Journal {
    }
    <section class="discussion"><h3>${esc(t("comments"))} <span class="count">${e.comments.length}</span></h3>
     ${e.comments.map((c) => `<div class="comment"><div class="row"><b>${esc(this.name(c.author))}</b><time>${this.date(c.at)}</time>${mayManage(user) || c.author === user.id ? btn("removeComment", t("remove"), "trash-2", "square danger", c.id) : ""}</div><p>${esc(c.text)}</p></div>`).join("")}
-    <form class="reply"><textarea required id="comment" name="text" maxlength="2000" placeholder="${esc(t("comment"))}" aria-label="${esc(t("comment"))}">${esc(text)}</textarea><button type="submit" class="primary">${esc(t("post"))}</button></form>
+    <form class="reply"><textarea required id="comment" name="text" maxlength="2000" placeholder="${esc(t("comment"))}" aria-label="${esc(t("comment"))}"></textarea><button type="submit" class="primary">${esc(t("post"))}</button></form>
    </section>`
        : ""
    }`;
     }
     this.panel("detail", e.title, html, e, "wide " + cls, head, e.kind === "pantheon" ? e.epithet : "");
-    this.$(".sheet-body").scrollTop = scroll;
-    if (focus) this.$("#comment")?.focus({ preventScroll: true });
-    this.dirty = Boolean(text);
+    this.dirty = Boolean(this.$("#comment")?.value);
   }
   settings() {
     const { api, t } = this;
@@ -1128,6 +1397,15 @@ export class Journal {
           { value: "normal", label: t("sizeNormal") },
           { value: "large", label: t("sizeLarge") },
           { value: "xlarge", label: t("sizeXlarge") },
+        ],
+      })}</div>
+   <div class="field"><span>${esc(t("questTracker"))}</span>${menu({
+        id: "questTracker",
+        label: t("questTracker"),
+        value: api.preference("questTracker"),
+        items: [
+          { value: "on", label: t("trackerOn") },
+          { value: "off", label: t("trackerOff") },
         ],
       })}</div>
    ${mayManage(api.user) ? `<div class="stack"><p class="group">${esc(t("journalTools"))}</p>${btn("export", t("export"), "download")}<small>${esc(t("exportHint"))}</small></div>` : ""}`,
@@ -1245,19 +1523,30 @@ export class Journal {
     const values = Object.fromEntries(data);
     values.dead = data.has("dead");
     if (values.image && this.coverThumb) values.thumbnail = this.coverThumb;
-    await this.save(
-      {
-        op: id ? "edit" : "create",
-        kind: this.editKind,
-        id,
-        data: values,
-        revision: this.revision,
-      },
-      true,
-    );
-    if (!id) {
-      this.$("#page").scrollTop = 0;
-      this.draw();
+    if (this.editKind === "quest") {
+      delete values.objective;
+      values.objectives = [...form.querySelectorAll("[name=objective]")]
+        .filter((input) => input.value.trim())
+        .map((input) => ({ id: input.dataset.step, text: input.value }));
+    }
+    this.creating = !id;
+    try {
+      await this.save(
+        {
+          op: id ? "edit" : "create",
+          kind: this.editKind,
+          id,
+          data: values,
+          revision: this.revision,
+        },
+        true,
+      );
+      if (!id) {
+        this.$("#page").scrollTop = 0;
+        this.refresh();
+      }
+    } finally {
+      this.creating = false;
     }
   }
   async click(action, id, b) {
@@ -1310,6 +1599,43 @@ export class Journal {
         this.store("bookmarks", [...this.saved]);
         if (this.mode === "detail" && e) return this.detail(e);
         break;
+      case "pin":
+        if (!this.pins.delete(id)) this.pins.add(id);
+        this.store("pins", [...this.pins]);
+        this.tracker.draw();
+        if (this.mode === "detail" && e) return this.detail(e);
+        break;
+      case "primary":
+        return this.save({ op: "primary", id, primary: !e.primary });
+      case "questStatus":
+        if (b.getAttribute("aria-pressed") === "true") return;
+        this.finishing = this.active;
+        try {
+          await this.save({ op: "questStatus", id: this.active, status: id });
+        } finally {
+          this.finishing = null;
+        }
+        return;
+      case "addStep":
+        return this.addStep();
+      case "stepUp":
+      case "stepDown":
+      case "stepOut": {
+        const row = b.closest(".step");
+        const near = action === "stepUp" ? row.previousElementSibling : row.nextElementSibling;
+        if (action === "stepOut") {
+          const next = near ?? row.previousElementSibling;
+          (next?.querySelector("input") ?? this.$("[data-act=addStep]")).focus();
+          row.remove();
+        } else if (near) {
+          near[action === "stepUp" ? "before" : "after"](row);
+          b.focus();
+          // At either end the arrow is gone.
+          if (this.root.activeElement !== b) row.querySelector("input").focus();
+        }
+        this.dirty = true;
+        return;
+      }
       case "new":
         return this.edit();
       case "starter":

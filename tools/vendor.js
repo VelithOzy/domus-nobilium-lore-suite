@@ -12,7 +12,7 @@ for (const [family, faces] of [
   }
 }
 const icons = {};
-for (const name of "trophy users book-open settings x plus search check lock award chevron-up chevron-down chevron-right message-circle pencil trash-2 upload image arrow-left star skull compass shield sun user-round crown scroll-text bookmark bell triangle-alert feather heading bold italic eye download library save list-filter folder folder-plus folder-open folder-input import map-pin file-json maximize-2 list arrow-up-down ban flame thermometer snowflake brain crop zoom-in zoom-out rotate-ccw move".split(
+for (const name of "trophy users book-open settings x plus search check lock award chevron-up chevron-down chevron-right message-circle pencil trash-2 upload image arrow-left star skull compass shield sun user-round crown scroll-text bookmark bell triangle-alert feather heading bold italic eye download library save list-filter folder folder-plus folder-open folder-input import map-pin file-json maximize-2 list arrow-up-down ban flame thermometer snowflake brain crop zoom-in zoom-out rotate-ccw move pin".split(
   " ",
 )) {
   const raw = fs.readFileSync(

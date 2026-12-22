@@ -46,8 +46,10 @@ export class Thumbnails {
       if (this.running >= 3) break;
       this.queue.delete(img);
       this.observer.unobserve(img);
-      if (!img.isConnected) continue;
       const { src, size } = img.dataset;
+      if (!img.isConnected || !src) continue;
+      // Taken: a later redraw that keeps this picture must not load it again.
+      delete img.dataset.src;
       const key = size + ":" + src;
       const job = this.cache.get(key) ?? this.make(src, Number(size)).catch(() => src);
       this.cache.delete(key);

@@ -401,11 +401,12 @@ Hooks.once("init", () => {
     },
     onChange: () => journal?.refresh(),
   });
-  // How long texts look for this user. The journal applies them on its next refresh.
+  // How the journal looks for this user. It applies these on its next refresh.
   const word = (key) => translate(game.i18n.lang || "en", key);
   for (const [key, initial, choices] of [
     ["readingFont", "serif", { serif: "fontSerif", sans: "fontSans" }],
     ["textSize", "normal", { normal: "sizeNormal", large: "sizeLarge", xlarge: "sizeXlarge" }],
+    ["questTracker", "on", { on: "trackerOn", off: "trackerOff" }],
   ])
     game.settings.register(ID, key, {
       name: "Domus Nobilium: " + word(key),

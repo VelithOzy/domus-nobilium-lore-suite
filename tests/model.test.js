@@ -15,6 +15,9 @@ import {
   relations,
   states,
   heats,
+  managed,
+  questStates,
+  stepStates,
   mayCreate,
   mayEdit,
   mayAuthor,
@@ -55,7 +58,7 @@ const nobody = { id: "nobody", role: 0, isGM: false };
 const users = [gm, assistant, trusted, player, other, nobody];
 
 // The least trusted account that may create each kind.
-const authorOf = (kind) => (kind === "achievement" ? trusted : player);
+const authorOf = (kind) => (managed.includes(kind) ? trusted : player);
 const web = (name) => `https://images.example/${name}.png`;
 // A bundled icon that earlier versions stored on achievements. The file no longer exists.
 const relic = (i) => "modules/domus-nobilium-lore-suite/assets/relic-" + i + ".webp";
@@ -68,6 +71,7 @@ const samples = {
     subtitle: "Win your first battle.",
     image: medalArt,
   },
+  quest: { title: "The broken seal", giver: "Ysolde" },
   npc: { title: "Mira Velith", relation: "neutral" },
   faction: { title: "House Velith" },
   pantheon: { title: "The Old Gods" },
@@ -159,21 +163,22 @@ describe("vocabulary", () => {
     }
   });
 
-  test("everything but achievements can be filed; lore has no picture", () => {
+  test("everything but achievements can be filed; quests and lore have no picture", () => {
     assert.deepEqual(
       filed,
       kinds.filter((k) => k !== "achievement"),
     );
     for (const kind of kinds)
-      assert.equal(pictured(kind), !sections.lore.includes(kind), kind);
+      assert.equal(pictured(kind), kind !== "quest" && !sections.lore.includes(kind), kind);
   });
 });
 
 describe("permissions by role and kind", () => {
-  test("mayCreate: players everything but achievements, trusted players and GMs everything", () => {
+  test("mayCreate: players everything but achievements and quests, trusted players and GMs everything", () => {
+    assert.deepEqual(managed, ["achievement", "quest"]);
     for (const kind of kinds) {
       assert.equal(mayCreate(nobody, kind), false, kind);
-      assert.equal(mayCreate(player, kind), kind !== "achievement", kind);
+      assert.equal(mayCreate(player, kind), !managed.includes(kind), kind);
       for (const user of [trusted, assistant, gm])
         assert.equal(mayCreate(user, kind), true, kind);
     }
@@ -199,6 +204,8 @@ describe("permissions by role and kind", () => {
     assert.equal(mayFolder(player, folder), true);
     assert.equal(mayFolder({ ...player, role: 0 }, folder), false);
     assert.equal(mayFolder(other, folder), false);
+    // Made while they were trusted with quests.
+    assert.equal(mayFolder(player, { ...folder, kind: "quest" }), false);
     assert.equal(mayFolder(trusted, folder), true);
     assert.equal(mayFolder(assistant, folder), true);
     assert.equal(mayFolder(gm, folder), true);
@@ -1091,6 +1098,152 @@ describe("theories", () => {
   });
 });
 
+describe("quests", () => {
+  const steps = (e) => e.objectives.map((o) => [o.id, o.text, o.state]);
+
+  test("a quest starts in progress, with its objectives open and nothing forged", () => {
+    const w = new World();
+    assert.deepEqual(w.create(trusted, "quest", {
+      reward: " 300 gold ",
+      objectives: [{ text: " Find the letter ", state: "done", id: "forged" }, { text: "Reach the bridge" }],
+      primary: true,
+      votes: ["gm"],
+    }), {
+      id: "id1",
+      kind: "quest",
+      author: "trusted",
+      created: NOW,
+      revision: 1,
+      title: "The broken seal",
+      giver: "Ysolde",
+      reward: "300 gold",
+      notes: "",
+      folder: "",
+      status: "active",
+      primary: false,
+      objectives: [
+        { id: "id2", text: "Find the letter", state: "open" },
+        { id: "id3", text: "Reach the bridge", state: "open" },
+      ],
+    });
+    for (const status of questStates)
+      assert.equal(w.create(gm, "quest", { status }).status, status);
+    w.rejects(gm, { op: "create", kind: "quest", data: { ...samples.quest, status: "lost" } }, "invalid");
+  });
+
+  test("trusted players do everything the GM does; players nothing", () => {
+    for (const manager of [trusted, assistant, gm]) {
+      const w = new World();
+      const e = w.create(gm, "quest", { objectives: [{ text: "Find the letter" }] });
+      const step = e.objectives[0].id;
+      const actions = [
+        { op: "objective", id: e.id, objective: step, state: "done" },
+        { op: "primary", id: e.id, primary: true },
+        { op: "questStatus", id: e.id, status: "completed" },
+      ];
+      for (const action of actions)
+        for (const user of [nobody, player]) w.rejects(user, action, "forbidden");
+      for (const action of actions) w.run(manager, action);
+      assert.equal(w.get(e.id).objectives[0].state, "done");
+      assert.equal(w.get(e.id).status, "completed");
+    }
+  });
+
+  test("objectives take any known state and none of it counts as an edit", () => {
+    const w = new World();
+    const e = w.create(gm, "quest", { objectives: [{ text: "A" }, { text: "B" }] });
+    const [a, b] = e.objectives.map((o) => o.id);
+    for (const state of stepStates) {
+      const now = w.on(trusted, "objective", e.id, { objective: b, state });
+      assert.deepEqual(steps(now), [[a, "A", "open"], [b, "B", state]]);
+      assert.equal(now.revision, 1);
+    }
+    w.rejects(gm, { op: "objective", id: e.id, objective: a, state: "maybe" }, "invalid");
+    w.rejects(gm, { op: "objective", id: e.id, objective: "ghost", state: "done" }, "missing");
+  });
+
+  test("editing renames, reorders, adds and removes objectives and keeps their state", () => {
+    const w = new World();
+    const e = w.create(gm, "quest", { objectives: [{ text: "A" }, { text: "B" }, { text: "C" }] });
+    const [a, b, c] = e.objectives.map((o) => o.id);
+    // The editor opens here; someone ticks B before it is saved.
+    const save = w.editOf(e.id, {
+      objectives: [{ id: c, text: "C" }, { id: b, text: "B, renamed" }, { text: "D" }],
+    });
+    w.run(trusted, { op: "objective", id: e.id, objective: b, state: "failed" });
+    w.run(gm, save);
+    const now = w.get(e.id);
+    assert.deepEqual(steps(now), [
+      [c, "C", "open"],
+      [b, "B, renamed", "failed"],
+      [now.objectives[2].id, "D", "open"],
+    ]);
+    assert.ok(![a, b, c].includes(now.objectives[2].id));
+    // An edit that says nothing about them leaves them alone, like the quest's status.
+    w.run(gm, { op: "questStatus", id: e.id, status: "available" });
+    const kept = w.edit(gm, e.id, { title: "Renamed", status: "failed" });
+    assert.deepEqual(steps(kept), steps(now));
+    assert.equal(kept.status, "available");
+  });
+
+  test("objectives are limited in number and length, named, and listed once", () => {
+    const w = new World();
+    const make = (objectives) => ({ op: "create", kind: "quest", data: { ...samples.quest, objectives } });
+    const many = (n) => Array.from({ length: n }, (_, i) => ({ text: "Step " + i }));
+    assert.equal(w.create(gm, "quest", { objectives: many(limits.objectives) }).objectives.length, 50);
+    w.create(gm, "quest", { objectives: [{ text: "x".repeat(limits.objective) }] });
+    for (const bad of [
+      many(limits.objectives + 1),
+      [{ text: "x".repeat(limits.objective + 1) }],
+      [{ text: "  " }],
+      [{}],
+      [null],
+      "Find the letter",
+    ])
+      w.rejects(gm, make(bad), "invalid");
+    const e = w.create(gm, "quest", { objectives: [{ text: "A" }] });
+    const twice = { ...e.objectives[0] };
+    w.rejects(gm, w.editOf(e.id, { objectives: [twice, twice] }), "invalid");
+  });
+
+  test("the group has one main quest, and only while it is in progress", () => {
+    const w = new World();
+    const a = w.create(gm, "quest"), b = w.create(gm, "quest"), later = w.create(gm, "quest", { status: "available" });
+    const main = () => w.state.entries.filter((e) => e.primary).map((e) => e.id);
+    w.on(trusted, "primary", a.id, { primary: true });
+    assert.deepEqual(main(), [a.id]);
+    w.on(gm, "primary", b.id, { primary: true });
+    assert.deepEqual(main(), [b.id]);
+    w.rejects(gm, { op: "primary", id: later.id, primary: true }, "invalid");
+    for (const status of ["available", "completed", "failed"]) {
+      w.on(gm, "primary", b.id, { primary: true });
+      w.on(gm, "questStatus", b.id, { status });
+      assert.deepEqual(main(), [], status);
+      w.on(gm, "questStatus", b.id, { status: "active" });
+    }
+    w.on(gm, "primary", b.id, { primary: true });
+    // Taking the mark off another quest leaves the main one alone.
+    w.on(gm, "primary", a.id, { primary: false });
+    assert.deepEqual(main(), [b.id]);
+    w.on(gm, "primary", b.id, { primary: false });
+    assert.deepEqual(main(), []);
+    w.rejects(gm, { op: "questStatus", id: a.id, status: "open" }, "invalid");
+  });
+
+  test("quest actions only apply to quests, and theory actions never do", () => {
+    const w = new World();
+    const npc = w.create(gm, "npc"), quest = w.create(gm, "quest");
+    for (const action of [
+      { op: "questStatus", status: "active" },
+      { op: "primary", primary: true },
+      { op: "objective", objective: "x", state: "done" },
+    ])
+      w.rejects(gm, { ...action, id: npc.id }, "invalid");
+    w.rejects(gm, { op: "status", id: quest.id, status: "open" }, "invalid");
+    w.rejects(gm, { op: "vote", id: quest.id }, "invalid");
+  });
+});
+
 describe("gods and entities", () => {
   // A pantheon entry as it was saved before each entry became one god or entity.
   const legacy = (extra = {}) => ({
@@ -1215,13 +1368,14 @@ describe("folders", () => {
   test("anyone with an account creates folders for kinds they may create", () => {
     const w = new World();
     for (const kind of filed)
-      assert.deepEqual(w.folder(player, kind, "Nobres"), {
+      assert.deepEqual(w.folder(authorOf(kind), kind, "Nobres"), {
         id: w.state.folders.at(-1).id,
         kind,
         name: "Nobres",
-        author: "player",
+        author: authorOf(kind).id,
         created: NOW,
       });
+    w.rejects(player, { op: "folder", kind: "quest", name: "Mine" }, "forbidden");
     assert.equal(w.state.folders.length, filed.length); // the same name in each kind
     for (const user of [player, trusted, gm])
       w.rejects(
@@ -1442,7 +1596,7 @@ describe("images", () => {
         if (pictured(kind)) assert.equal(e.image, web(kind));
         if (rich) assert.match(e[rich], /images\.example\/inline/);
       }
-      if (kind === "achievement") continue; // players can't create those anyway
+      if (managed.includes(kind)) continue; // players can't create those anyway
       const w = new World();
       if (pictured(kind))
         w.rejects(
@@ -1639,6 +1793,8 @@ describe("immutability", () => {
     w.run(trusted, { op: "comment", id: theory.id, text: "Hm." });
     const comment = w.get(theory.id).comments[0].id;
     const trophy = w.create(trusted, "achievement");
+    const quest = w.create(trusted, "quest", { objectives: [{ text: "Find the letter" }] });
+    const step = quest.objectives[0].id;
     // [user, action, refusal code if it must fail]
     const cases = [
       [
@@ -1662,6 +1818,10 @@ describe("immutability", () => {
       [gm, { op: "removeComment", id: theory.id, comment }],
       [gm, { op: "status", id: theory.id, status: "confirmed" }],
       [gm, { op: "heat", id: theory.id, heat: "hot" }],
+      [trusted, { op: "primary", id: quest.id, primary: true }],
+      [trusted, { op: "objective", id: quest.id, objective: step, state: "done" }],
+      [trusted, { op: "questStatus", id: quest.id, status: "completed" }],
+      [trusted, w.editOf(quest.id, { objectives: [{ id: step, text: "Burn the letter" }] })],
       [other, w.editOf(npc.id, { title: "Mine" }), "forbidden"],
       [gm, { op: "move", ids: [npc.id, "ghost"], folder: "" }, "missing"],
     ];
@@ -2019,6 +2179,8 @@ describe("translations", () => {
       ...relations,
       ...states,
       ...heats,
+      ...questStates.map((s) => "quest" + s),
+      ...stepStates.map((s) => "step" + s),
       "title",
       "name",
       "image",

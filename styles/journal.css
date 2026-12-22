@@ -1149,6 +1149,10 @@ button.face:focus-visible {
   letter-spacing: 0.02em;
   color: #6e5f55;
 }
+/* Waiting for its turn to load: no outline or broken-picture mark. */
+img:not([src]) {
+  visibility: hidden;
+}
 .frame img.art {
   position: absolute;
   inset: 0;
@@ -1268,7 +1272,7 @@ button.face:focus-visible {
   align-items: center;
   gap: 9px;
   min-width: 0;
-  font: 600 19px/1.25 var(--display);
+  font: 600 19px/1.25 var(--serif);
   letter-spacing: 0.04em;
   color: var(--gold-hi);
 }
