@@ -1346,6 +1346,22 @@ async function offline() {
   assert.equal(await away.locator("main .notice").count(), 0);
   await away.evaluate(() => setOnline(false));
   await expectText(away.locator("main .notice"), MSG.offline);
+  // A choice that couldn't be saved doesn't stay on the page once the GM is back.
+  await away.evaluate(() => {
+    const mine = { id: "cove", kind: "place", title: "Smugglers' cove", author: "away", created: 1, revision: 1, folder: "", region: "", notes: "", image: "" };
+    window.receive("gm", { key: "folders", value: { folders: [{ id: "shore", kind: "place", name: "Far shore", author: "gm", created: 1 }] } });
+    window.receive("gm", { key: "entries-place", value: { entries: [mine] } });
+  });
+  await go(away, "place");
+  await open(away, "Smugglers' cove");
+  await choose(menuOf(away, "#move"), "shore");
+  await expectText(away.locator("#panel [role=alert]"), MSG.offline);
+  await away.evaluate(() => setOnline(true));
+  await expectCount(away.locator("#panel [role=alert]"), 0);
+  await expectText(menuOf(away, "#move").locator(".menu-value"), "No folder");
+  await closePanel(away);
+  await go(away, "theory");
+  await away.evaluate(() => setOnline(false));
   await newEntry(away, "Lights under the water", {
     body: "The drowned abbey still rings.",
   });

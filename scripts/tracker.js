@@ -92,7 +92,13 @@ export class Tracker {
   place() {
     const { el, state } = this;
     if (el.hidden) return [state.x, state.y];
-    const side = document.getElementById("sidebar")?.getBoundingClientRect().left || innerWidth;
+    const sidebar = document.getElementById("sidebar");
+    if (sidebar && sidebar !== this.sidebar) {
+      // Foundry's sidebar opens and closes without telling the window.
+      this.sidebar = sidebar;
+      new ResizeObserver(() => this.place()).observe(sidebar);
+    }
+    const side = sidebar?.getBoundingClientRect().left || innerWidth;
     const fit = (v, room) => Math.max(0, Math.min(v, room));
     const x = fit(state.x ?? side - el.offsetWidth - 16, innerWidth - el.offsetWidth);
     const y = fit(state.y ?? 80, innerHeight - el.offsetHeight);

@@ -330,11 +330,11 @@ export class Journal {
       },
       true,
     );
-    // Open menus float over everything; anything that moves their trigger closes them.
+    // Open menus float over everything; scrolling the box their trigger is in closes them.
     this.win.addEventListener(
       "scroll",
       (event) => {
-        if (this.menuOpen && !event.target.closest?.(".menu-list")) this.closeMenu();
+        if (this.menuOpen && event.target.contains(this.menuOpen)) this.closeMenu();
       },
       true,
     );
@@ -570,7 +570,7 @@ export class Journal {
       const was = before.get(e.id);
       const what =
         was === undefined
-          ? unfinished(e) && e.author !== this.api.user.id && "newQuest"
+          ? unfinished(e) && !this.creating && "newQuest"
           : was !== e.status && !unfinished(e) && e.id !== this.finishing && e.status;
       if (what)
         this.toast(this.t(what + "Toast") + "\n" + e.title, `<span class="seal">${icon("compass")}</span>`);
@@ -625,6 +625,9 @@ export class Journal {
       await fn();
     } catch (err) {
       console.warn(ID, err);
+      // A menu on the entry's page may show a choice that wasn't saved, and the message below
+      // is only for now: the next redraw starts the page over.
+      if (this.mode === "detail") forget(this.$("#panel"));
       // A host's own reason, such as why it refused an upload, follows the message.
       const message =
         (this.tk(err.message) || this.t("failed")) +
@@ -713,7 +716,8 @@ export class Journal {
     const same = el && this.finder(el);
     const caret = el?.matches("#search, textarea") && [el.selectionStart, el.selectionEnd];
     redraw();
-    if (!same || el.isConnected) return;
+    // A control that only moved loses the focus too.
+    if (!same || this.root.activeElement === el) return;
     const again = [...this.root.querySelectorAll(same)].find((n) => n.offsetWidth);
     again?.focus({ preventScroll: true });
     if (caret) again?.setSelectionRange(...caret);
@@ -1525,19 +1529,24 @@ export class Journal {
         .filter((input) => input.value.trim())
         .map((input) => ({ id: input.dataset.step, text: input.value }));
     }
-    await this.save(
-      {
-        op: id ? "edit" : "create",
-        kind: this.editKind,
-        id,
-        data: values,
-        revision: this.revision,
-      },
-      true,
-    );
-    if (!id) {
-      this.$("#page").scrollTop = 0;
-      this.draw();
+    this.creating = !id;
+    try {
+      await this.save(
+        {
+          op: id ? "edit" : "create",
+          kind: this.editKind,
+          id,
+          data: values,
+          revision: this.revision,
+        },
+        true,
+      );
+      if (!id) {
+        this.$("#page").scrollTop = 0;
+        this.refresh();
+      }
+    } finally {
+      this.creating = false;
     }
   }
   async click(action, id, b) {

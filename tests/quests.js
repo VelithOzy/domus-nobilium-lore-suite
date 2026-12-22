@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   ID, browser, context, pages, errors, act, boot, card, choose, clean, closePanel, eventually,
   expectAttr, expectCount, expectContains, expectText, expectTexts, go, heading, listTitles, menuOf,
-  newEntry, noOverflow, open, openPanel, save, screenshot, sheetTitle, step, stored, texts,
+  newEntry, noOverflow, open, openPanel, pause, save, screenshot, sheetTitle, step, stored, texts,
 } from "./harness.js";
 
 const tab = (p, status) => p.locator(`.tabs [data-id="${status}"]`);
@@ -102,7 +102,11 @@ async function quests() {
   await save(trusted);
   await newEntry(trusted, "Debt in Porto", { giver: "Tor" });
   await choose(trusted.locator("#panel .pick-questStatus .menu"), "available");
+  await choose(trusted.locator("#panel .pick-author .menu"), "gm");
   await save(trusted);
+  await expectText(toast(gm, "Debt in Porto").first(), "New questDebt in Porto");
+  await pause(200);
+  assert.equal(await toast(trusted, "Debt in Porto").count(), 0, "no news for whoever wrote it, author or not");
   assert.equal((await stored("quest", "Debt in Porto")).status, "available");
   await write(trusted, "Night watch", {}, ["Light the beacon"]);
   await save(trusted);
@@ -146,6 +150,21 @@ async function tracker() {
   await eventually(async () => assert.deepEqual(await rows(player), ["The drowned abbey", "Night watch"]));
   await expectTexts(player.locator("#tracker .objective"), ["Hire a boat: open", "Dive: open"]);
   assert.equal(await player.locator('#tracker [data-act="objective"]').count(), 0, "players only read");
+
+  // Until it is dragged it stays beside Foundry's sidebar, open or closed.
+  const beside = () =>
+    box(player).evaluate((el) => document.getElementById("sidebar").getBoundingClientRect().left - el.getBoundingClientRect().right);
+  await player.evaluate(() => {
+    const el = document.createElement("div");
+    el.id = "sidebar";
+    el.style = "position:fixed;right:0;top:0;bottom:0;width:48px";
+    document.body.append(el);
+    window.dispatchEvent(new Event("resize"));
+  });
+  assert.equal(await beside(), 16);
+  await player.evaluate(() => (document.getElementById("sidebar").style.width = "348px"));
+  await eventually(async () => assert.equal(await beside(), 16));
+  await player.evaluate(() => document.getElementById("sidebar").remove());
 
   // Managers tick right there, and everyone's tracker follows.
   await closePanel(trusted);

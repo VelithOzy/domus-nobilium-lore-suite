@@ -38,6 +38,9 @@ export function patch(parent, items) {
       if (before) {
         if (at === before) at = node;
         before.replaceWith(node);
+        // The list inside may be the same, so it moves over as it is.
+        if (item.inner)
+          node.querySelector(item.inner.sel).append(...before.querySelector(item.inner.sel).children);
       }
     } else node = old.get(item.key);
     if (node === at) at = at.nextElementSibling;

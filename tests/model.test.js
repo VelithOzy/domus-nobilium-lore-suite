@@ -204,6 +204,8 @@ describe("permissions by role and kind", () => {
     assert.equal(mayFolder(player, folder), true);
     assert.equal(mayFolder({ ...player, role: 0 }, folder), false);
     assert.equal(mayFolder(other, folder), false);
+    // Made while they were trusted with quests.
+    assert.equal(mayFolder(player, { ...folder, kind: "quest" }), false);
     assert.equal(mayFolder(trusted, folder), true);
     assert.equal(mayFolder(assistant, folder), true);
     assert.equal(mayFolder(gm, folder), true);

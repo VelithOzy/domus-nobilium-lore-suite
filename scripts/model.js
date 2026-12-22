@@ -59,7 +59,7 @@ export const mayCreate = (user, kind) =>
 export const mayEdit = (user, entry) =>
   mayManage(user) || (entry.author === user.id && mayCreate(user, entry.kind));
 export const mayFolder = (user, folder) =>
-  mayManage(user) || (folder.author === user.id && user.role >= 1);
+  mayManage(user) || (folder.author === user.id && mayCreate(user, folder.kind));
 // Earlier versions bundled nine achievement icons at these paths. The files are gone:
 // achievements that still point at one show the placeholder and drop it when saved.
 export const oldRelic = (path) =>
