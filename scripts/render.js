@@ -6,6 +6,7 @@ import {
   fields,
   relations,
   heats,
+  questStates,
   sections,
   pictured,
   limits,
@@ -198,6 +199,7 @@ export const minutes = (text) =>
 
 export const glyphs = {
   achievement: "trophy",
+  quest: "compass",
   npc: "user-round",
   faction: "shield",
   pantheon: "sun",
@@ -216,6 +218,23 @@ export const plural = (kind) =>
   kind === "theory" ? "theories" : kind === "achievement" ? "achievements" : kind + "s";
 export const sectionOf = (kind) =>
   Object.keys(sections).find((s) => sections[s].includes(kind));
+
+// A quest's objectives. `journal` knows their latest state and whether this person may tick them.
+export const steps = (e, journal, t) =>
+  `<ul class="objectives">${e.objectives
+    .map((o) => {
+      const state = journal.stateOf(e, o);
+      const inner = `<span class="box" aria-hidden="true">${state === "open" ? "" : icon(state === "done" ? "check" : "x")}</span><span>${escape(o.text)}</span><span class="sr">: ${escape(t("step" + state))}</span>`;
+      return `<li>${
+        journal.manages
+          ? `<button type="button" class="objective ${state}" data-act="objective" data-id="${escape(e.id)}" data-objective="${escape(o.id)}">${inner}</button>`
+          : `<p class="objective ${state}">${inner}</p>`
+      }</li>`;
+    })
+    .join("")}</ul>`;
+// One objective in the editor. A new one has no id yet.
+export const stepRow = (o, t) =>
+  `<li class="step"><input name="objective" data-step="${escape(o?.id)}" maxlength="${limits.objective}" value="${escape(o?.text)}" aria-label="${escape(t("objective"))}" autocomplete="off">${button("stepUp", t("objectiveUp"), "chevron-up", "square")}${button("stepDown", t("objectiveDown"), "chevron-down", "square")}${button("stepOut", t("removeObjective"), "x", "square")}</li>`;
 
 const toolbar = (t) =>
   `<div class="row tools" role="toolbar" aria-label="${escape(t("format"))}">${["bold", "italic", "heading", "list"]
@@ -265,6 +284,23 @@ export function form(kind, e, t, route, folders, authors) {
   const art = pictured(kind)
     ? `<div class="art-field"><span id="current">${kind === "achievement" ? seal(image, route, "big") : frame(image, e?.title ?? "", route)}</span><input name="image" type="hidden" value="${escape(image)}"><div class="stack">${button("image", t("choose"), "image")}${button("noImage", t("noImage"), "x", "ghost")}<small>${escape(t(kind === "achievement" ? "sealHint" : "imageHint"))}</small></div></div>`
     : "";
+  // Later on, the status is changed on the quest's page.
+  const status =
+    kind === "quest" && !e
+      ? picked(
+          "questStatus",
+          menu({
+            name: "status",
+            label: t("questStatus"),
+            value: "active",
+            items: questStates.map((s) => ({ value: s, label: t("quest" + s), dot: true, tone: s })),
+          }),
+        )
+      : "";
+  const objectives =
+    kind === "quest"
+      ? `<fieldset class="steps"><legend>${escape(t("objectives"))}</legend><ol>${(e ? e.objectives : [null]).map((o) => stepRow(o, t)).join("")}</ol>${button("addStep", t("addObjective"), "plus", "small")}</fieldset>`
+      : "";
   const shortField = (key) =>
     input(key, key === "subtitle" ? limits.subtitle : limits.field, key === "subtitle");
   // A god or entity names its pantheon right after its epithet.
@@ -278,8 +314,9 @@ export function form(kind, e, t, route, folders, authors) {
    ${early ? short.slice(0, early).map(shortField).join("") + place : ""}
    ${short.slice(early).map(shortField).join("")}
    ${kind === "npc" ? `<div class="row">${picked("relation", menu({ name: "relation", label: t("relation"), value: e?.relation ?? "neutral", items: relations.map((r) => ({ value: r, label: t(r), dot: true, tone: r })) }))}<label class="check"><input type="checkbox" name="dead" ${e?.dead ? "checked" : ""}>${escape(t("dead"))}</label></div>` : ""}
-   ${early ? "" : place}${owner}
+   ${status}${early ? "" : place}${owner}
   </div></div>
+  ${objectives}
   ${
     kind === "achievement"
       ? ""
@@ -291,8 +328,13 @@ export function tags(e, t) {
     ? `<span class="tag ${e.relation}">${escape(t(e.relation))}</span>${e.dead ? `<span class="tag dead">${icon("skull")} ${escape(t("dead"))}</span>` : ""}`
     : e.kind === "theory"
       ? `<span class="tag ${e.status}">${escape(t(e.status))}</span>${heat(e, t)}`
-      : "";
+      : e.kind === "quest"
+        ? `<span class="tag ${e.status}">${escape(t("quest" + e.status))}</span>${mainTag(e, t)}`
+        : "";
 }
+// Marks the group's main quest.
+export const mainTag = (e, t) =>
+  e.primary ? `<span class="tag main">${icon("star")}${escape(t("primary"))}</span>` : "";
 // The hot-or-cold hint on a theory.
 export const heat = (e, t) =>
   heats.includes(e.heat)

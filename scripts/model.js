@@ -1,6 +1,7 @@
 export const ID = "domus-nobilium-lore-suite";
 export const kinds = [
   "achievement",
+  "quest",
   "npc",
   "faction",
   "pantheon",
@@ -9,8 +10,11 @@ export const kinds = [
   "prelude",
   "chronicle",
 ];
+// Only journal managers write these. Everyone else reads them.
+export const managed = ["achievement", "quest"];
 export const fields = {
   achievement: ["subtitle"],
+  quest: ["giver", "reward", "notes"],
   npc: ["occupation", "affiliation", "location", "motive", "notes"],
   faction: ["leader", "base", "goals", "allies", "rivals", "notes"],
   // One god or entity per entry; its folder is its pantheon.
@@ -22,12 +26,13 @@ export const fields = {
 };
 export const sections = {
   achievements: ["achievement"],
+  quests: ["quest"],
   entities: ["npc", "faction", "pantheon", "place"],
   lore: ["theory", "prelude", "chronicle"],
 };
 // Every kind except achievements can be organized in folders.
 export const filed = kinds.filter((k) => k !== "achievement");
-export const pictured = (kind) => !sections.lore.includes(kind);
+export const pictured = (kind) => kind !== "quest" && !sections.lore.includes(kind);
 export const limits = {
   title: 90,
   subtitle: 240,
@@ -35,15 +40,22 @@ export const limits = {
   body: 60000,
   folder: 60,
   field: 400,
+  objective: 240,
+  objectives: 50,
 };
 export const relations = ["allied", "neutral", "enemy"];
 export const states = ["open", "confirmed", "disproved"];
 // The hot-or-cold hint on a theory, from best to worst. "" means no hint.
 export const heats = ["hot", "warm", "cold", "brainrot"];
+export const questStates = ["active", "available", "completed", "failed"];
+// Quests still ahead of the group: these may be pinned to the on-screen tracker.
+export const unfinished = (e) => ["active", "available"].includes(e.status);
+// An objective's states, in the order a click goes through them.
+export const stepStates = ["open", "done", "failed"];
 // Journal management does not confer a Foundry GM role or file permissions.
 export const mayManage = (user) => Boolean(user?.isGM || user?.role >= 2);
 export const mayCreate = (user, kind) =>
-  Boolean(user?.role >= 1 && (kind !== "achievement" || mayManage(user)));
+  Boolean(user?.role >= 1 && (!managed.includes(kind) || mayManage(user)));
 export const mayEdit = (user, entry) =>
   mayManage(user) || (entry.author === user.id && mayCreate(user, entry.kind));
 export const mayFolder = (user, folder) =>
@@ -198,7 +210,9 @@ const extras = (kind) =>
     ? { awards: [] }
     : kind === "theory"
       ? { votes: [], comments: [], status: "open", heat: "" }
-      : {};
+      : kind === "quest"
+        ? { status: "active", primary: false, objectives: [] }
+        : {};
 const same = (a, b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
 // Who may be named author of an entry: an account whose role still lets it write that kind,
 // so that being the author always means being able to edit.
@@ -238,6 +252,23 @@ export function change(
     );
     return id;
   };
+  // An edit names, orders, adds and removes objectives. Their state is never taken from it, so
+  // saving an editor can't undo what someone ticked while it was open.
+  const objectives = (input, old = []) => {
+    if (input === undefined) return old;
+    requireThat(Array.isArray(input) && input.length <= limits.objectives);
+    const list = input.map((row) => {
+      requireThat(row && typeof row === "object");
+      const known = old.find((o) => o.id === row.id);
+      return {
+        id: known?.id ?? uuid(),
+        text: clean(row.text, limits.objective, true),
+        state: known?.state ?? "open",
+      };
+    });
+    requireThat(new Set(list.map((o) => o.id)).size === list.length);
+    return list;
+  };
   const create = (kind, input) => {
     requireThat(kinds.includes(kind) && mayCreate(user, kind), "forbidden");
     entries.unshift({
@@ -250,6 +281,11 @@ export function change(
       folder: folderFor(kind, input.folder),
       ...extras(kind),
     });
+    if (kind === "quest") {
+      const { status = "active" } = input;
+      requireThat(questStates.includes(status));
+      Object.assign(entries[0], { status, objectives: objectives(input.objectives) });
+    }
   };
   const folderName = (kind, name, except) => {
     const value = clean(name, limits.folder, true);
@@ -351,6 +387,7 @@ export function change(
         if (action.op === "delete") entries.splice(entries.indexOf(e), 1);
         else {
           const updated = details(action.data, e.kind, user, e, hosts);
+          if (e.kind === "quest") updated.objectives = objectives(action.data.objectives, e.objectives);
           if (!updated.thumbnail) delete e.thumbnail;
           Object.assign(e, updated);
           // The retired "deities" text leaves the entry only once the notes carry it.
@@ -383,6 +420,23 @@ export function change(
             e.awards = e.awards.filter((a) => a.user !== id);
           else if (!e.awards.some((a) => a.user === id))
             e.awards.push({ user: id, at: now, by: user.id });
+        }
+      } else if (["questStatus", "primary", "objective"].includes(action.op)) {
+        requireThat(e.kind === "quest");
+        requireThat(mayManage(user), "forbidden");
+        if (action.op === "questStatus") {
+          requireThat(questStates.includes(action.status));
+          e.status = action.status;
+          if (e.status !== "active") e.primary = false;
+        } else if (action.op === "primary") {
+          requireThat(typeof action.primary === "boolean" && (!action.primary || e.status === "active"));
+          if (action.primary) for (const x of entries) if (x.kind === "quest") x.primary = false;
+          e.primary = action.primary;
+        } else {
+          requireThat(stepStates.includes(action.state));
+          const step = e.objectives.find((o) => o.id === action.objective);
+          requireThat(step, "missing");
+          step.state = action.state;
         }
       } else {
         requireThat(e.kind === "theory");

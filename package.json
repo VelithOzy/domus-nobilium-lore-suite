@@ -5,7 +5,7 @@
   "scripts": {
     "test": "node --test tests/*.test.js",
     "build": "node tools/build.js",
-    "test:ui": "node tests/browser.js"
+    "test:ui": "node tests/browser.js && node tests/steady.js && node tests/quests.js"
   },
   "author": "VelithOzy",
   "license": "UNLICENSED",

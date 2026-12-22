@@ -21,13 +21,14 @@ Enable **Domus Nobilium Lore Suite** in the world's **Manage Modules** window. R
 The index on the left lists every kind with its count:
 
 - **Achievements**
+- **Quests**
 - **Lore** — **NPCs**, **Factions**, **Gods & Entities**, **Places**
 - **Stories** — **Theories**, **Preludes**, **Chronicles**
 
 Above the cards:
 
 - **Search** — press **/** to jump to it. Matches names, fields and authors, ignoring accents.
-- **Filter** — achievements by **All**, **Unlocked** or **Locked**. NPCs by attitude or **Dead**. Theories by verdict or hint.
+- **Filter** — achievements by **All**, **Unlocked** or **Locked**. NPCs by attitude or **Dead**. Theories by verdict or hint. Quests have a tab for each status.
 - **Sort** — **Manual order**, **A–Z** or **Newest**. Theories also offer **Most votes**. Achievements always follow the shared order.
 - **Reorder** — GMs and Trusted Players can drag a card onto another card in the same grid or list. This saves the order for the whole group. Within Gods & Entities, drag within a pantheon or use the index to change pantheons.
 - **Bookmarks** — show only bookmarked entries. Bookmark an entry from its page. Bookmarks and notification history are local to each browser, world and user.
@@ -51,6 +52,15 @@ Every kind except Achievements can use folders. They hang under the open kind in
 - The progress row shows **Party** and each player with their count. Select one to filter the gallery.
 - Players see **Achievement unlocked** even with the journal closed. Unlocks missed while offline appear on the next login.
 - GMs and Trusted Players can edit or delete achievements even after an award.
+
+## Quests
+
+- GMs and Trusted Players create quests with a giver, a reward, objectives and a description. Everyone reads them.
+- The tabs are **In progress**, **Available**, **Completed** and **Failed**. A GM or Trusted Player changes the status on the quest's page.
+- A GM or Trusted Player clicks an objective to mark it done, failed or open again, on the quest's page or in the tracker. The editor is only for adding, rewording, reordering or removing objectives.
+- **Make main quest** marks the group's main quest. There is one at a time, and it must be in progress.
+- The tracker on the game screen shows the main quest and the quests each person pinned with **Pin to tracker**. Drag it by its title, fold it with the arrow, or select a quest to open it. Pins and position are local to each browser, world and user. Each user can turn the tracker off under **Settings → On-screen quest tracker**.
+- A short notice announces new, completed and failed quests to everyone except the person who made the change.
 
 ## Lore
 
@@ -85,7 +95,7 @@ If an upload or the file browser fails, the message shows the reason Foundry gav
 
 - All entries are visible to the group.
 - **Players** can create NPCs, factions, gods and entities, places, theories, preludes, chronicles and folders, vote and comment. They can edit or delete their own entries, folders and comments, and read everyone else's.
-- **Trusted Players** and **GMs** can edit, organize and delete all entries and folders, moderate comments, manage achievements, assign authors, add web images and set verdicts and hints. Trusted Players still appear in the player roster.
+- **Trusted Players** and **GMs** can edit, organize and delete all entries and folders, moderate comments, manage achievements and quests, assign authors, add web images and set verdicts and hints. Trusted Players still appear in the player roster.
 - Players need a connected GM to save changes. Without one, they can still read, and a failed save keeps the draft open so they can try again when a GM reconnects.
 - Trusted Players save even when no GM is connected. To allow this, the module gives Trusted Players Foundry's **Modify Configuration Settings** permission the next time a GM logs in. That permission also lets them change other world settings. A GM can turn off **Trusted Players save without a GM** in the module settings to take it back.
 
@@ -95,10 +105,12 @@ The journal is stored in world settings. Foundry controls file browsing and uplo
 
 Em **Módulos adicionais → Instalar módulo**, cole o endereço do manifesto acima. Ative o módulo no mundo, pressione **J** e escolha **Português (Brasil)** em **Configurações**.
 
-- **Índice** — **Conquistas**, **Lore** (**PNJs**, **Facções**, **Deuses e Entidades**, **Locais**) e **História** (**Teorias**, **Prelúdios**, **Crônicas**). Pressione **/** para buscar. Use os filtros, **Ordenar** e **Favoritos**.
+- **Índice** — **Conquistas**, **Missões**, **Lore** (**PNJs**, **Facções**, **Deuses e Entidades**, **Locais**) e **História** (**Teorias**, **Prelúdios**, **Crônicas**). Pressione **/** para buscar. Use os filtros, **Ordenar** e **Favoritos**.
 - **Ordem manual** — mestres e jogadores de confiança podem arrastar um cartão sobre outro na mesma grade ou lista. A ordem fica salva para todo o grupo. Para trocar de panteão, arraste o cartão até a pasta no índice.
 - **Pastas** — todos os tipos, exceto Conquistas, aceitam pastas. Crie com **Nova pasta**. Abra a pasta para renomeá-la ou excluí-la; os registros continuam, sem pasta. Arraste um cartão até a pasta no índice ou escolha a **Pasta** na página do registro. Em **Deuses e Entidades**, cada pasta é um panteão.
 - **Conquistas** — mestres e jogadores de confiança podem adicionar nove conquistas iniciais ou criar outras. Clique no retrato do jogador para conceder ou retirar uma conquista. O jogador recebe o aviso **Conquista desbloqueada**.
+- **Missões** — mestres e jogadores de confiança criam missões com quem deu, recompensa, objetivos e descrição, e todos leem. As abas são **Em andamento**, **Disponíveis**, **Concluídas** e **Falhas**. Clique em um objetivo para marcá-lo como concluído, falho ou aberto de novo, sem abrir o editor. **Tornar principal** destaca a missão principal do grupo, uma por vez.
+- **Rastreador de missões** — fica na tela do jogo com a missão principal e as que cada pessoa fixou. Arraste pelo título, recolha pela seta ou clique em uma missão para abri-la. Cada pessoa pode desligá-lo em **Configurações**.
 - **Teorias** — mestres e jogadores de confiança podem dar o **Veredito** (**Em discussão**, **Confirmada** ou **Refutada**) e marcar a dica como **Quente**, **Morno**, **Frio** ou **Brainrot**. Todos podem filtrar por essas opções.
 - **Deuses e Entidades** — um registro por deus ou entidade: epíteto, domínios, símbolos, preceitos e ritos, locais sagrados e anotações. Sem panteão selecionado, os cartões aparecem agrupados por panteão.
 - **Permissões** — mestres e jogadores de confiança podem editar e excluir qualquer registro ou pasta, alterar a autoria, moderar comentários e baixar uma cópia do diário nas configurações. Os demais jogadores podem editar os próprios registros.
